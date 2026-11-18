@@ -14,14 +14,22 @@
   一次最多几十只，10 只 ETF 一个请求搞定；
 - 净值：``api.fund.eastmoney.com/f10/lsjz``，一页 20 条按日期倒序，取第一条的 DWJZ。
 
-缓存：现价 30 秒、净值 10 分钟、取失败 5 分钟（失败也要缓存，否则断网时每次切页都卡超时）。
-例外是估值口径的 `spots_now`：过期也返回（最多 6 小时），只在后台补新的 —— 见该函数注释。
+**页面请求路径上不联网**（2026-11-19 用户定的口径）：
+现价与净值只在「更新数据」按钮里拉一次，落盘到 `data/quote_snapshot.json`；
+页面（`stored` / `spots_now` / `premium_of`）一律只读这个文件 —— 毫秒级、断网也能开页面。
+代价是盘中价格停留在上次点按钮那一刻，所以快照时间必须显示在页面上（`quote_at`）。
+
+拉取侧（只在按钮里跑）：
+东财失败一次即熔断 10 分钟，其间直接走新浪（0.1 秒）—— 别让首选源的重试拖住按钮。
 """
 from __future__ import annotations
 
+import json
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import requests
 
@@ -35,10 +43,7 @@ _SINA_UA = {**_UA, "Referer": "https://finance.sina.com.cn/"}
 _EM_QUOTE = "https://push2.eastmoney.com/api/qt/ulist.np/get"
 _EM_NAV = "https://api.fund.eastmoney.com/f10/lsjz"
 
-SPOT_TTL = 30.0      # 现价：秒级够用，切页不重复打接口
-NAV_TTL = 600.0      # 净值：一天一个，10 分钟刷一次不影响判断
-FAIL_TTL = 300.0     # 失败也别立刻重试，断网时不能把页面拖住
-STALE_MAX = 6 * 3600.0   # 估值用的老价最多认这么久（跨交易日还挂昨天的价才会误导）
+EM_COOLDOWN = 600.0      # 东财挂掉后多久不再试（期间直接走新浪）
 
 # 溢价分档：阈值从高到低排，(下限, key, 文案)。用于「买入提示」的颜色与阻断级别。
 BANDS = (
@@ -49,8 +54,7 @@ BANDS = (
 OK, DISCOUNT = "ok", "折价"
 
 _lock = threading.Lock()
-_spot: dict[str, tuple[float, dict | None]] = {}
-_nav: dict[str, tuple[float, dict | None]] = {}
+_EM_DOWN = {"until": 0.0}   # 东财熔断截止时间（见 _spots 注释）
 
 
 def secid(code: str) -> str:
@@ -133,14 +137,21 @@ def _spots_sina(codes: list[str]) -> dict[str, dict]:
 
 
 def _spots(codes: list[str]) -> dict[str, dict]:
-    """一次请求拿全部现价。东财挂了用新浪补，两路都没响应才算失败。"""
+    """一次请求拿全部现价。东财挂了用新浪补，两路都没响应才算失败。
+
+    **东财只试一次**（2026-11-19）：本机走公司代理时 push2 稳定 RemoteDisconnected，
+    原来 `_retry(n=3, wait=0.3)` 会白等 1.8 秒才轮到新浪（新浪只要 0.14 秒就拿得到）。
+    基金详情页一打开就要这个数，等 1.8 秒就是「点开一只基金卡两秒」的直接原因。
+    所以：失败一次就记熔断（10 分钟不再试），期间直接走新浪。
+    """
     if not codes:
         return {}
     got: dict[str, dict] = {}
-    try:
-        got.update(_retry(lambda: _spots_em(codes)))
-    except Exception:  # noqa: BLE001
-        pass
+    if time.time() >= _EM_DOWN["until"]:
+        try:
+            got.update(_spots_em(codes))
+        except Exception:  # noqa: BLE001
+            _EM_DOWN["until"] = time.time() + EM_COOLDOWN
     miss = [c for c in codes if c not in got]
     if miss:
         try:
@@ -171,110 +182,131 @@ def _navs(codes: list[str]) -> dict[str, dict]:
         return dict(ex.map(one, codes))
 
 
-def snapshot(codes: list[str]) -> dict[str, dict]:
+# ---------------------------------------------------------------- 磁盘快照（页面唯一价源）
+STORE = Path(__file__).resolve().parent.parent / "data" / "quote_snapshot.json"
+_store: dict = {"mtime": -1.0, "data": {}}
+
+
+def _read_store() -> dict:
+    """读快照文件。按 mtime 缓存 —— 每次构造 Portfolio 都会问一次，不能每问一次重解析一遍。"""
+    try:
+        mtime = STORE.stat().st_mtime
+    except OSError:
+        return {}
+    with _lock:
+        if _store["mtime"] == mtime:
+            return _store["data"]
+    try:
+        data = json.loads(STORE.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001  半个文件 / 手改坏了，当没有快照
+        return {}
+    with _lock:
+        _store.update(mtime=mtime, data=data)
+    return data
+
+
+def snapshot_at() -> float:
+    """快照的取数时间（Unix 秒）。从没更新过就是 0 —— 页面据此显示「未更新」。"""
+    return float(_read_store().get("at_ts") or 0.0)
+
+
+def snapshot_age() -> float | None:
+    """快照到现在过了多少秒；没有快照返回 None。"""
+    at = snapshot_at()
+    return None if not at else max(0.0, time.time() - at)
+
+
+def _rows(codes: list[str]) -> dict[str, dict]:
+    """按磁盘快照组装 现价 / 净值 / 溢价 —— 纯读文件，不发任何请求。"""
+    data = _read_store()
+    spots = data.get("spots") or {}
+    navs = data.get("navs") or {}
+    out = {}
+    for c in codes:
+        s = spots.get(c) or {}
+        n = navs.get(c) or {}
+        row = {"code": c, "name": s.get("name"), "price": s.get("price"), "chg": s.get("chg"),
+               "prev": s.get("prev"), "nav": n.get("nav"), "nav_date": n.get("nav_date"),
+               "premium": None, "level": "na", "level_text": "—",
+               "ok": bool(s.get("price") and n.get("nav"))}
+        if row["ok"]:
+            p = row["price"] / row["nav"] - 1.0
+            row["premium"] = round(p, 5)
+            row["level"], row["level_text"] = band(p)
+        out[c] = row
+    return out
+
+
+def stored(codes: list[str]) -> dict[str, dict]:
     """code → {name, price, chg, prev, nav, nav_date, premium, level, level_text, ok}。
 
-    取不到就返回 ok=False 的占位，调用方（页面）不显示溢价、也绝不因此拦住买入。
+    数据来自上次「更新数据」写下的快照，**不联网**。没这段快照就返回 ok=False 的占位：
+    页面不显示溢价，买入计算退回净值，绝不因为行情没更新而拦住操作。
     """
-    codes = [str(c) for c in dict.fromkeys(codes) if c]
-    now = time.time()
-    with _lock:
-        need_spot = [c for c in codes if now - _spot.get(c, (0.0, None))[0] >= SPOT_TTL]
-        need_nav = [c for c in codes if now - _nav.get(c, (0.0, None))[0] >= NAV_TTL]
+    return _rows([str(c) for c in dict.fromkeys(codes) if c])
 
-    # 失败也写回缓存，但把时间戳往前挪，等于把 TTL 拉长到 FAIL_TTL —— 断网时不会每次切页都等超时
-    def store(box: dict, ttl: float, keys: list[str], fetch) -> None:
-        if not keys:
-            return
-        try:
-            got, stamp = fetch(keys), now
-        except Exception:  # noqa: BLE001
-            got, stamp = {k: None for k in keys}, now - (FAIL_TTL - ttl)
-        with _lock:
-            for c in keys:
-                box[c] = (stamp, got.get(c))
 
-    store(_spot, SPOT_TTL, need_spot, _spots)
-    store(_nav, NAV_TTL, need_nav, _navs)
+def spots_now(codes: list[str]) -> dict[str, dict]:
+    """账户估值用的现价 —— **只读磁盘快照**，请求路径上不联网。
 
+    2026-11-19 起口径变更：原来这里会「缓存有就给、没有就后台去补」，也就是页面仍在
+    偷偷联网（用户问「拉数据不是更新数据按钮做的吗」）。现在页面彻底不碰网络，
+    价格精度完全由按钮决定，页面靠 `at`（= 快照时间）把「这个价是什么时候的」说清楚。
+
+    净值缺失的代码不给价：`Portfolio` 需要「价 + 净值」才能算折溢价，只给价会让
+    同一页面一半按市价、一半按净值，两个口径混着显示。
+    """
+    data = _read_store()
+    spots = data.get("spots") or {}
+    navs = data.get("navs") or {}
+    at = float(data.get("at_ts") or 0.0)
     out = {}
-    with _lock:
-        for c in codes:
-            s = (_spot.get(c) or (0, None))[1]
-            n = (_nav.get(c) or (0, None))[1]
-            row = {"code": c, "name": (s or {}).get("name"), "price": (s or {}).get("price"),
-                   "chg": (s or {}).get("chg"), "nav": (n or {}).get("nav"),
-                   "nav_date": (n or {}).get("nav_date"), "premium": None,
-                   "level": "na", "level_text": "—", "ok": bool(s and n)}
-            if row["ok"] and row["nav"]:
-                p = row["price"] / row["nav"] - 1.0
-                row["premium"] = round(p, 5)
-                row["level"], row["level_text"] = band(p)
-            out[c] = row
+    for c in [str(c) for c in dict.fromkeys(codes) if c]:
+        v = spots.get(c) or {}
+        if v.get("price"):
+            out[c] = {**v, "at": at, "nav": (navs.get(c) or {}).get("nav"),
+                      "nav_date": (navs.get(c) or {}).get("nav_date")}
     return out
 
 
 def premium_of(code: str) -> dict | None:
-    """单只的溢价信息，取不到返回 None（页面据此决定是否显示这一行）。"""
-    r = snapshot([code]).get(str(code))
+    """单只的溢价信息，没有快照返回 None（页面据此决定是否显示这一行）。"""
+    r = _rows([str(code)]).get(str(code))
     return r if r and r.get("ok") else None
 
 
-# ---------------------------------------------------------------- 非阻塞现价（估值用）
-_fetching: set[str] = set()
+def save_snapshot(codes: list[str] | None = None) -> dict:
+    """拉一次现价 + 净值，写盘成 `data/quote_snapshot.json` —— **唯一的页面价源生成点**。
 
+    只由「更新数据」按钮调用。页面读的就是这份文件，所以这里漏一只，那只的市价就永远
+    显示「—」，且没有任何自动补的机会（页面不再联网）。`codes=None` 由调用方给全量。
 
-def spots_now(codes: list[str]) -> dict[str, dict]:
-    """**不等待**的现价：缓存里有就立刻给（过期也给），缺的在后台补。
-
-    账户估值只需要现价（净值从本地 CSV 读），而东财现价一个请求就要 2~3 秒
-    （本机走代理）。同步等它会把整个接口一起拖住 —— 2026-11-16 用户
-    「现在打开页面很慢」，就是 `Portfolio` 构造时同步拉行情拖的，连图表 iframe 都卡住。
-
-    **过期也要返回**：这里给的是估值口径，不是下单报价。只认 30 秒内的价会让
-    `Portfolio.spot` 在 30 秒后变空 —— 折溢价徽标消失、重建的 plan 又退回净值，
-    同一页面两次刷新两个数（2026-11-16 实测 `px=109.3` 但 `spot=False`）。
-    旧价 + 后台刷新，比口径来回翻要稳得多。
+    现价与净值互不依赖，并发拉（串行两个来回 0.3 秒 → 并发一个 0.15 秒）。
+    写盘走临时文件 + 原子替换：页面任何时刻读到的都是完整 JSON，不会撞上半个文件。
     """
-    codes = [str(c) for c in dict.fromkeys(codes) if c]
-    now, out, miss = time.time(), {}, []
-    with _lock:
-        for c in codes:
-            stamp, val = _spot.get(c, (0.0, None))
-            if val and now - stamp < STALE_MAX:
-                # 带上 `at`（这个价是什么时候取的）：估值用的是场内实时价，而净值面板
-                # 最后一天可能是昨天 —— 页面上这两个日期必须分开标，否则「收益率是今天的、
-                # 数据却写 11/16」看起来就像算错了（2026-11-17 用户原话）。
-                out[c] = {**val, "at": stamp}
-            # 有过价就按 SPOT_TTL 刷；从来没取到过按 FAIL_TTL 退避，别每次请求都重试
-            if now - stamp >= (SPOT_TTL if val else FAIL_TTL):
-                miss.append(c)
-    if miss:
-        _kick(miss)
-    return out
-
-
-def _kick(codes: list[str]) -> None:
-    """后台线程去拉这批现价。同一批正在拉就不重复打（页面切来切去很频繁）。"""
-    with _lock:
-        todo = [c for c in codes if c not in _fetching]
-        _fetching.update(todo)
-    if not todo:
-        return
-
-    def run() -> None:
+    codes = [str(c) for c in dict.fromkeys(codes or []) if c]
+    if not codes:
+        return {"at": "", "spots": 0, "navs": 0, "missing": []}
+    spots: dict[str, dict] = {}
+    navs: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        fj, nj = ex.submit(_spots, codes), ex.submit(_navs, codes)
         try:
-            got = _spots(todo)
+            spots = fj.result()
+        except Exception:  # noqa: BLE001  两路都没响应时留空，按钮里报一句
+            spots = {}
+        try:
+            navs = nj.result()
         except Exception:  # noqa: BLE001
-            got = {}
-        with _lock:
-            stamp = time.time()
-            for c in todo:
-                v = got.get(c)
-                # 刷新失败要保留上一次的价（老价好过没有），但时间戳照样往前走，
-                # 否则每个请求都会再踢一次后台线程、东财会被打成筛子
-                old = (_spot.get(c) or (0.0, None))[1]
-                _spot[c] = (stamp, v or old)
-            _fetching.difference_update(todo)
-
-    threading.Thread(target=run, daemon=True, name="aw-spot").start()
+            navs = {}
+    now = time.time()
+    payload = {"at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), "at_ts": now,
+               "spots": spots, "navs": {c: v for c, v in navs.items() if v}}
+    STORE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STORE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, STORE)
+    with _lock:
+        _store.update(mtime=STORE.stat().st_mtime, data=payload)
+    return {"at": payload["at"], "spots": len(spots), "navs": len(payload["navs"]),
+            "missing": [c for c in codes if c not in spots]}

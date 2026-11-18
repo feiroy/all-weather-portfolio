@@ -13,6 +13,7 @@ This file provides guidance to Claude Code when working with code in this reposi
 |---|---|
 | 动 H5 任何图：曲线、数据点、图例、买卖点、tooltip、区间标签、控件与刻度 | `docs/rules/h5-charts.md` |
 | 显示日期 / 月份 / 年份 | `docs/rules/h5-charts.md` §日期表示方式 |
+| 碰行情 / 现价 / 净值 / 估值口径 / 折溢价（页面不许联网取价） | `docs/rules/h5-charts.md` §场内溢价 + §场内估值口径 |
 | 新增功能区、排版、KPI 行、详情页定位 | `docs/rules/h5-charts.md`（后半）+ `docs/rules/h5-ui.md` |
 | 数值展示、会变长的列表、同一块界面只许一份实现、体检阈值 | `docs/rules/h5-ui.md` |
 | 页面数字不对 / 自检报红 / 怀疑数据没更新 | `docs/rules/selfcheck.md` |
@@ -131,12 +132,11 @@ AW_SKIP_CHECK=1 git commit -m "..."             # 明确要放行时用，并在
 
 ## 命令
 ```bash
-py main.py                         # 全量回测（自动增量更新数据 + 报告）
+py main.py                         # 全量回测（自动增量更新数据 + 报告）；CI 也跑它查 Sharpe/MDD 边界
 # flags: --force-fetch  --no-excel  --no-markdown
 python -m allweather.rebalance     # 实盘再平衡
 # 自检命令见上面「实施 Checklist」——同一处维护，不在两处各写一遍
 ```
-CI：`.github/workflows/backtest.yml` 跑 `py main.py`，检查 Sharpe/MDD 边界。
 
 ## 策略目标框架
 所有改动必须满足各策略的目标约束，按通用红线 → 策略专属约束的优先级逐层检查。

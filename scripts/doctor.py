@@ -52,17 +52,8 @@ def main() -> int:
             print(f"{DIM}补数完成{'，' + str(len(errs)) + ' 项失败' if errs else ''}{RESET}"
                   + (("\n  " + "\n  ".join(errs)) if errs else ""))
 
-    # 先把现价灌进缓存再建 Portfolio：`spots_now` 是非阻塞的，直接建出来的实例是净值口径，
-    # 自检就会误报「行情没到位」（服务进程靠启动预热避开这一段，命令行没有）。
-    try:
-        from allweather import quote as QUOTE
-        _a0 = AC.load(aid) or {}
-        _codes = sorted({str(t.get("code") or "") for t in (_a0.get("trades") or [])} - {""})
-        if _codes:
-            QUOTE.snapshot(_codes)
-    except Exception:  # noqa: BLE001  行情取不到就让它按净值算，后面自检里会报
-        pass
-
+    # 不再预热行情：2026-11-19 起页面读价走 `data/quote_snapshot.json`，
+    # `spots_now` 直接读盘，构造出来的 Portfolio 天然就是市价口径（有快照就有）。
     a = AC.load(aid) or {}
     try:
         P = S._portfolio(aid)[0]

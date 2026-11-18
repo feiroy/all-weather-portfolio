@@ -23,8 +23,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.routing import Mount, Route
@@ -273,7 +275,10 @@ def acct_view(fn):
     async def run(request: Request):
         aid = request.path_params["aid"]
         try:
-            P, a = _portfolio(aid)
+            # _portfolio 是同步重活（算权重 + 读几十条净值序列，冷启动约 0.4 秒）。
+            # 直接在 async 里调会把整个事件循环占住，同一页面并发发出的其他请求全部排队
+            # —— 2026-11-19 实测：一个冷行情请求 3 秒，同时的 /period 从 5ms 变成 2.98 秒。
+            P, a = await run_in_threadpool(_portfolio, aid)
         except KeyError:
             return J({"error": "没有这个账户"}, 404)
         except ValueError as e:
@@ -291,7 +296,7 @@ async def accounts(request: Request):
     out = []
     for a in AC.list_accounts():
         try:
-            P, raw = _portfolio(a["id"])
+            P, raw = await run_in_threadpool(_portfolio, a["id"])
             s, m = P.summary(), P.month_curve()
             out.append({**_acct_info(a["id"], raw), "n_trades": a["n_trades"], "total": _r(s["total"]),
                         "pnl": _r(s["pnl"]), "pnl_pct": _r(s["pnl_pct"]), "spark": m["ret"]})
@@ -773,7 +778,9 @@ async def dca(request, aid, P, a):
     if amt > 0 and exch:
         try:
             from allweather import quote as QUOTE
-            prices = {c: q["price"] for c, q in QUOTE.snapshot(exch).items() if q.get("ok") and q.get("price")}
+            # 读磁盘快照（毫秒级），页面不再联网 —— 口径和溢价徽标、持仓市值完全一致
+            snap = QUOTE.stored(exch)
+            prices = {c: q["price"] for c, q in snap.items() if q.get("ok") and q.get("price")}
         except Exception:  # noqa: BLE001
             prices = {}
     d = P.dca(amt, prices)
@@ -911,9 +918,12 @@ async def weights(request, aid, P, a):
               "sub": {"used": sub.get("used") or [], "skipped": sub.get("skipped") or []}})
 
 
-@acct_view
-async def switch_preview(request, aid, P, a):
-    to = str(request.query_params.get("to") or "")
+def _switch_payload(aid: str, to: str, P, a: dict) -> dict:
+    """换策略预览的全部计算（换位置体系 + 重新算权重 + 建一份 Portfolio）。
+
+    会有 0.2~2 秒：自定义策略要跑一遍回测引擎。所以路由层用线程池调它，
+    别占着事件循环 —— 否则同页面其他请求全部排队。
+    """
     rec = _strategy_rec(to)
     # 预览必须按「换过去之后」的位置体系算（和 set_strategy 同一个 _switch_holdings）：
     # 否则新基金那 30% 会被摊到别的位置上，笔数、卖出金额、清仓名单全跟真下出来的不一样。
@@ -929,19 +939,25 @@ async def switch_preview(request, aid, P, a):
             if float(Q.slot_w.get(s, 0) or 0) <= 0]
     unp = HG.unplaced_assets(w_to, Q.holdings)
     names = {k: v.get("name") or k for k, v in ((ST.fund_map(rec) if rec else {}) or {}).items()}
-    return J({"to": to, "to_name": _strategy_name(to), "n_now": len(P.plan["orders"]), "n": len(Q.plan["orders"]),
-              "buy": _r(Q.plan["buy"]), "sell": _r(Q.plan["sell"]),
-              "liq": [{"name": FL.fund_name(o["code"]) or o["code"], "amount": _r(o["shares"] * o["nav"])} for o in liq],
-              "zero": zero, "added": added, "diag": diag,
-              "opened": [HG.slot_label(hs, s) for s in opened], "closed": [HG.slot_label(hs, s) for s in closed],
-              "unplaced": [{"name": names.get(k) or ETF_META.get(k, {}).get("name", k),
-                            "w": _r(float(w_to.get(k, 0)) * 100), "to": v} for k, v in unp.items()]})
+    return {"to": to, "to_name": _strategy_name(to), "n_now": len(P.plan["orders"]), "n": len(Q.plan["orders"]),
+            "buy": _r(Q.plan["buy"]), "sell": _r(Q.plan["sell"]),
+            "liq": [{"name": FL.fund_name(o["code"]) or o["code"], "amount": _r(o["shares"] * o["nav"])} for o in liq],
+            "zero": zero, "added": added, "diag": diag,
+            "opened": [HG.slot_label(hs, s) for s in opened], "closed": [HG.slot_label(hs, s) for s in closed],
+            "unplaced": [{"name": names.get(k) or ETF_META.get(k, {}).get("name", k),
+                          "w": _r(float(w_to.get(k, 0)) * 100), "to": v} for k, v in unp.items()]}
+
+
+@acct_view
+async def switch_preview(request, aid, P, a):
+    to = str(request.query_params.get("to") or "")
+    return J(await run_in_threadpool(_switch_payload, aid, to, P, a))
 
 
 @acct_view
 async def set_strategy(request, aid, P, a):
     to = str((await request.json()).get("to") or "")
-    hs, added, opened, closed = _switch_holdings(a, to, P)
+    hs, added, opened, closed = await run_in_threadpool(_switch_holdings, a, to, P)
     a["strategy"] = to
     a["holdings"] = hs
     AC.save(aid, a)
@@ -1232,14 +1248,25 @@ async def etf_premium(request: Request):
     codes = [c.strip() for c in (request.query_params.get("codes") or "").split(",") if c.strip()]
     if not codes:
         codes = [m["code"] for m in ETF_META.values()]
-    rows = []
-    for r in QUOTE.snapshot(codes).values():
-        row = {**r, "price": _r(r["price"], 4), "nav": _r(r["nav"], 4),
-               "chg": _r(r["chg"], 5), "premium": _r(r["premium"], 5)}
-        for k, v in _same_day_premium(r["code"]).items():
-            row[k] = v
-        rows.append(row)
-    return J({"asof": f"{pd.Timestamp.now():%Y-%m-%d}", "rows": rows})
+    # 取行情 + 算同日折溢价全是同步网络/IO（冷启动最坏 0.5 秒），必须挪出事件循环：
+    # 跑在 async 里会把同一页面并发发出的 holding / daily / chart 一起拖住。
+    def _rows() -> list[dict]:
+        out = []
+        for r in QUOTE.stored(codes).values():
+            row = {**r, "price": _r(r["price"], 4), "nav": _r(r["nav"], 4),
+                   "chg": _r(r["chg"], 5), "premium": _r(r["premium"], 5)}
+            for k, v in _same_day_premium(r["code"]).items():
+                row[k] = v
+            out.append(row)
+        return out
+
+    rows = await run_in_threadpool(_rows)
+    # asof 报快照时间，不是「现在」：页面上的价是上次点「更新数据」那一刻的，
+    # 写 today 等于告诉用户这是实时价（2026-11-19 改为按钮口径）
+    at = QUOTE.snapshot_at()
+    return J({"asof": f"{pd.Timestamp.fromtimestamp(at):%Y-%m-%d}" if at else "",
+              "quote_at": f"{pd.Timestamp.fromtimestamp(at):%Y-%m-%d %H:%M}" if at else "",
+              "rows": rows})
 
 
 async def fund_search(request: Request):
@@ -1357,6 +1384,37 @@ def _refresh_fund_nav() -> list[str]:
     return out
 
 
+def _is_exchange(code: str) -> bool:
+    """场内基金代码：5xxxxx（沪基）/ 15xxxx / 16xxxx（深基）。
+
+    和 `holdings.default_unit` 的兜底规则同一套，但不查表、不读盘 —— 这个函数在校验
+    快照覆盖度时会被调几十次。场外（0xxxxx）没有二级市场价，拉它只会往「缺失」里
+    堆一串假缺失（实测 23 只代码里 9 只是场外）。
+    """
+    return code[:2] in ("15", "16") or code.startswith("5")
+
+
+def _quote_codes() -> list[str]:
+    """页面可能问到的全部场内代码：所有账户的交易代码 + 内置策略的标的。
+
+    漏一只，那只的市价就永远是「—」—— 页面不再联网，没有第二次机会（2026-11-19）。
+    场外基金不进快照：它的净值走 `fund_lookup` 的 CSV，页面读的是那份。
+    """
+    codes: set[str] = set()
+    try:
+        for rec in AC.list_accounts():
+            a = AC.load(rec["id"]) or {}
+            codes |= {str(t.get("code") or "") for t in (a.get("trades") or [])}
+            try:
+                codes |= set(HG.all_codes(a.get("holdings") or {}))
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001  账户读不出来也要把策略标的存下来
+        pass
+    codes |= {m["code"] for m in ETF_META.values() if m.get("code")}
+    return sorted(c for c in codes if c and _is_exchange(c))
+
+
 def _do_update():
     try:
         from allweather.fetch import fetch_all, fetch_prices, update_nav_detail
@@ -1377,7 +1435,19 @@ def _do_update():
             e5 = [f"申购状态 / 费率没更新上：{str(e)[:120]}（不影响行情，下次再点一次）"]
         # 场外基金净值：上面四步都不碰它，单独一步补
         e6 = _refresh_fund_nav()
-        _UPD["errors"] = list(e1) + list(e2) + list(e3) + list(e4) + e5 + e6
+        # 现价 / 最新净值快照：页面读价**只认这份文件**，所以它必须是按钮的一部分。
+        # 放在行情 CSV 更新之后：折溢价要用「同一交易日的收盘价 vs 同日净值」，
+        # 先存快照再更新 CSV，等于拿昨天的价去配今天的净值。
+        e7 = []
+        try:
+            from allweather import quote as QUOTE
+            qs = QUOTE.save_snapshot(_quote_codes())
+            if qs["missing"]:
+                e7 = [f"行情快照缺 {len(qs['missing'])} 只（{', '.join(qs['missing'][:4])}），"
+                      f"这几只页面显示净值口径"]
+        except Exception as e:  # noqa: BLE001
+            e7 = [f"行情快照没写成：{str(e)[:120]}（页面沿用上一次的价，再点一次）"]
+        _UPD["errors"] = list(e1) + list(e2) + list(e3) + list(e4) + e5 + e6 + e7
     except Exception as e:  # noqa: BLE001
         _UPD["errors"] = [f"更新失败：{str(e)[:160]}"]
     finally:
@@ -1475,10 +1545,10 @@ async def export_report(request: Request):
         return J({"error": "没有这个账户"}, 404)
     fmt = request.query_params.get("fmt") or "md"
     try:
-        P, a = _portfolio(aid)
+        P, a = await run_in_threadpool(_portfolio, aid)
     except Exception as e:  # noqa: BLE001
         return J({"error": str(e)}, 500)
-    summ, holds, trades, curve = _report_rows(P, a)
+    summ, holds, trades, curve = await run_in_threadpool(_report_rows, P, a)
     name = quote((a.get("name") or aid).replace(" ", ""))
     if fmt == "md":
         L = [f"# {a.get('name')} · 账户报告", "",
@@ -1538,11 +1608,15 @@ async def selftest(request: Request):
 
     aid = request.query_params.get("acct") or AC.last() or "main"
     a = AC.load(aid) or {}
-    try:
-        P = _portfolio(aid)[0]
-        return J(selfcheck.run(P, a))
-    except Exception as e:  # noqa: BLE001  账户算不出来时也要把净值/行情查完
-        return J(selfcheck.run(None, a, error=str(e)))
+    # 自检要读净值、拉行情，全同步且最坏十几秒；跑在事件循环里等于把整站停住
+    def _run() -> dict:
+        try:
+            P = _portfolio(aid)[0]
+            return selfcheck.run(P, a)
+        except Exception as e:  # noqa: BLE001  账户算不出来时也要把净值/行情查完
+            return selfcheck.run(None, a, error=str(e))
+
+    return J(await run_in_threadpool(_run))
 
 
 async def update(request: Request):
@@ -1643,24 +1717,15 @@ routes.append(Route("/{path:path}", spa))
 
 
 def _warm_up() -> None:
-    """启动后先在后台把默认账户算一遍。
+    """启动后先在后台把默认账户算一遍：策略权重和净值面板首算 2 秒多，不预热就是
+    「刚启动那次打开特别慢」。
 
-    ① 策略权重和净值面板首算 2 秒多，不预热就是「刚启动那次打开特别慢」；
-    ② 顺便**同步**拉一次场内现价（2~3 秒）。估值要用市价，而 `spots_now` 是非阻塞的：
-       不先把缓存填上，第一个请求构造出来的 plan 就是净值口径，得等下一次重建才对
-       （2026-11-16 用户「打开页面很慢」+「怎么还是净值」都是这个链条）。
+    这里**不再拉行情**（2026-11-19）：页面读价改成 `data/quote_snapshot.json` 之后，
+    启动时联网既没必要（快照没变，拉到的也是同一份），又会让进程启动多等 2~3 秒。
+    快照只在用户点「更新数据」时刷新。
     """
     try:
-        aid = AC.last() or "main"
-        a = AC.load(aid) or {}
-        codes = sorted({str(t.get("code") or "") for t in (a.get("trades") or [])} - {""})
-        if codes:
-            try:
-                from allweather import quote as QUOTE
-                QUOTE.snapshot(codes)
-            except Exception:  # noqa: BLE001  行情慢就慢点，不影响账户计算
-                pass
-        _portfolio(aid)
+        _portfolio(AC.last() or "main")
     except Exception:  # noqa: BLE001  预热失败不影响正事
         pass
 
@@ -1671,4 +1736,6 @@ async def _lifespan(_app):
     yield
 
 
-app = Starlette(routes=routes, middleware=[Middleware(Auth)], lifespan=_lifespan)
+app = Starlette(routes=routes, middleware=[Middleware(Auth),
+                                          # 前端入口 204KB、图表分包 518KB，压缩后约三分之一
+                                          Middleware(GZipMiddleware, minimum_size=1024)], lifespan=_lifespan)

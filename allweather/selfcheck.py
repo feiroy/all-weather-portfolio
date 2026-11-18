@@ -6,7 +6,7 @@
 每次都是靠用户截图 + 一句话反问才定位到根因。这些根因其实都能用同一个脚本查出来：
 
 - 净值有没有停（`nav_freshness`）
-- 行情有没有到（`quote.spots_now`）
+- 行情快照新不新、覆盖全不全（`quote_checks`，读文件不联网）
 - 缓存是不是旧口径（`Portfolio.used_spot`）
 - 三处口径是否自洽（`plan.total` vs `equity` 末端、`by_day` 合计 vs 头卡「今日」）
 
@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 from datetime import date
 from pathlib import Path
+
+import pandas as pd
 
 OK, WARN, BAD = "ok", "warn", "bad"
 _ICON = {OK: "绿", WARN: "黄", BAD: "红"}
@@ -91,7 +93,16 @@ def nav_checks(acct: dict) -> list[dict]:
 
 # ------------------------------------------------------------------ 行情
 def quote_checks(acct: dict, blocking: bool = False) -> list[dict]:
-    """场内标的能不能拿到市价。拿不到就退回净值估值 —— 不算错，但要知道。"""
+    """页面用的行情快照够不够新、覆不覆盖场内持仓。
+
+    2026-11-19 口径变更：页面读价改成「更新数据」按钮落盘的 `data/quote_snapshot.json`，
+    这条检查也就不再联网（原来是开着网页顺手打三家行情接口）。它现在回答的问题是
+    「用户点开页面看到的价格，是不是他以为的那一天」：
+    - 交易时段内快照还是昨天以前的 → 提醒去点更新（这时价旧了确实会看错）；
+    - 快照里缺持仓代码 → 那几只只能按净值估值，页面显示「—」。
+
+    `blocking` 保留只为兼容老调用方，已无阻塞/非阻塞之别。
+    """
     from . import holdings as HG
     from . import quote as QUOTE
 
@@ -99,19 +110,31 @@ def quote_checks(acct: dict, blocking: bool = False) -> list[dict]:
     need = [c for c in codes if not HG.is_otc(HG.fund_meta(acct.get("holdings") or {}, c)[1] or {})]
     if not need:
         return [_c("quote.na", OK, "没有场内持仓，不需要行情")]
-    got = QUOTE.snapshot(need) if blocking else {c: QUOTE.premium_of(c) for c in need}
+
+    at = QUOTE.snapshot_at()
+    if not at:
+        return [_c("quote.none", WARN, "还没更新过行情，页面按净值估值",
+                   "点「更新数据」后场内标的会按市价算，折溢价徽标才会出现")]
+    got = QUOTE.stored(need)
     miss = [c for c in need if not (got.get(c) or {}).get("price")]
-    out = [_c("quote.ok", OK, f"场内市价齐了（{len(need) - len(miss)}/{len(need)}）",
-              "、" .join(f"{c} {got[c]['price']}" for c in need if c not in miss))]
+    at_text = f"{pd.Timestamp.fromtimestamp(at):%m/%d %H:%M}"
+    out = [_c("quote.ok", OK, f"行情快照 {at_text}（{len(need) - len(miss)}/{len(need)} 只覆盖）")]
+
+    # 只在交易时段提「今天还没更新」：周末、晚上打开页面看到昨天的价是正常的，
+    # 那种时候报警只会训练用户忽略红字（2026-11-19 的教训）。
+    now = pd.Timestamp.now()
+    hm = (now.hour, now.minute)
+    if now.dayofweek < 5 and (9, 30) <= hm <= (15, 30) and pd.Timestamp.fromtimestamp(at).date() < now.date():
+        out.append(_c("quote.stale", WARN, f"今天还没更新行情，页面用的是 {at_text} 的价",
+                      "盘中价会变。点「更新数据」后刷新页面", "非交易时段不用管"))
     if miss:
-        out = [_c("quote.miss", WARN, "这几只拿不到市价：" + "、".join(miss),
-                  "估值会退回净值，折溢价徽标不显示",
-                  "断网或东财接口没回，过一会儿再试")]
+        out.append(_c("quote.miss", WARN, "快照里没有这几只：" + "、".join(miss),
+                      "估值会退回净值，折溢价徽标不显示",
+                      "更新数据时没取到（停牌 / 代码不在行情源里），下次再点一次"))
     # 折溢价只提示、不判错：QDII 暂停申购时溢价长期挂着是正常的
     wide = []
     for c in need:
-        row = got.get(c) or {}
-        p = row.get("premium")
+        p = (got.get(c) or {}).get("premium")
         if p is not None and abs(p) > 0.05:
             wide.append(f"{c} {p * 100:+.2f}%")
     if wide:
@@ -155,9 +178,9 @@ def cache_checks(P) -> list[dict]:
     out = []
     n_spot = len(P.spot or {})
     out.append(_c("cache.spot", OK if P.used_spot else WARN,
-                  f"估值口径：{'市价' if P.used_spot else '净值'}（行情缓存 {n_spot} 只）",
-                  "" if P.used_spot else "行情还没到位或全部取不到；等几秒刷新，或点「更新数据」",
-                  "" if P.used_spot else "启动预热会灌一次现价，实在没有就检查网络"))
+                  f"估值口径：{'市价' if P.used_spot else '净值'}（快照有价 {n_spot} 只）",
+                  "" if P.used_spot else "这份快照里没有这些持仓的价；点「更新数据」重新存一份",
+                  "" if P.used_spot else "页面读价只认 data/quote_snapshot.json，不会再自己去网络取"))
     return out
 
 

@@ -30,6 +30,7 @@ deploy_web_pub/
 
 # 后台自动更新的节流标记
 data/.last_auto_fetch
+data/quote_snapshot.json
 # 搜索框名录静态文件（由 _fund_names.json 自动生成）
 streamlit_app/static/fund_names.json
 # 全市场基金名录缓存（运行时自动拉取，约 1.2MB，7 天刷新）

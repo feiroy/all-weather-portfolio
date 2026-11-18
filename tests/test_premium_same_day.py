@@ -34,11 +34,12 @@ def test_same_day_premium_ignores_today_move():
     from allweather import quote as Q
 
     got = _same_day_premium("511130")
-    snap = Q.snapshot(["511130"]).get("511130") or {}
+    # 2026-11-19 起页面价来自磁盘快照（`stored`），不再是联网的 `snapshot`
+    snap = Q.stored(["511130"]).get("511130") or {}
     if not got or not snap.get("ok") or snap.get("premium") is None:
-        pytest.skip("行情或净值存档缺失")
+        pytest.skip("没有行情快照或净值存档")
     if snap.get("price") == got["premium_price"]:
-        pytest.skip("此刻实时价正好等于上一收盘价，两者本来就该相等")
+        pytest.skip("快照里的价正好等于上一收盘价，两者本来就该相等")
     assert got["premium"] != pytest.approx(snap["premium"], abs=1e-6)
 
 
