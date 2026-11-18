@@ -297,6 +297,38 @@
   "size": 20349661537.97,
   "type": "指数型-其他"
  },
+ "003082": {
+  "buy_rate": 0.0,
+  "buy_rate_raw": 0.0,
+  "code": "003082",
+  "company": "国联基金",
+  "exchange": false,
+  "fetched_at": "2026-11-18",
+  "inception": "2016-12-26",
+  "manager": "靳晓龙,杨宇俊",
+  "min_buy": 10.0,
+  "name": "国联银行间1-3年中高等级信用债指数C",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": 30,
+    "min_days": 7,
+    "rate": 0.001
+   },
+   {
+    "max_days": null,
+    "min_days": 30,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中低",
+  "size": 53371630.41,
+  "type": "指数型-固收"
+ },
  "003358": {
   "buy_rate": 0.0005,
   "buy_rate_raw": 0.005,
@@ -332,6 +364,70 @@
   ],
   "risk": "中低",
   "size": 4047071236.89,
+  "type": "指数型-固收"
+ },
+ "003377": {
+  "buy_rate": 0.0,
+  "buy_rate_raw": 0.0,
+  "code": "003377",
+  "company": "广发基金",
+  "exchange": false,
+  "fetched_at": "2026-11-18",
+  "inception": "2016-09-22",
+  "manager": "吴迪,古渥",
+  "min_buy": 10.0,
+  "name": "广发中债7-10年国开债指数C",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": 30,
+    "min_days": 7,
+    "rate": 0.0075
+   },
+   {
+    "max_days": null,
+    "min_days": 30,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中低",
+  "size": 4091514056.99,
+  "type": "指数型-固收"
+ },
+ "003429": {
+  "buy_rate": 0.0006,
+  "buy_rate_raw": 0.006,
+  "code": "003429",
+  "company": "兴业基金",
+  "exchange": false,
+  "fetched_at": "2026-11-18",
+  "inception": "2016-10-14",
+  "manager": "伍方方,郭益均",
+  "min_buy": 10.0,
+  "name": "中证兴业中高等级信用债指数A",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": 30,
+    "min_days": 7,
+    "rate": 0.002
+   },
+   {
+    "max_days": null,
+    "min_days": 30,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中低",
+  "size": 10678711162.01,
   "type": "指数型-固收"
  },
  "006131": {
@@ -394,7 +490,7 @@
   "code": "007467",
   "company": "华泰柏瑞基金",
   "exchange": false,
-  "fetched_at": "2026-11-14",
+  "fetched_at": "2026-11-18",
   "inception": "2019-06-13",
   "manager": "柳军",
   "min_buy": 10.0,
@@ -506,6 +602,70 @@
   "size": 1207934982.19,
   "type": "债券型-长债"
  },
+ "008626": {
+  "buy_rate": 0.0006,
+  "buy_rate_raw": 0.006,
+  "code": "008626",
+  "company": "南方基金",
+  "exchange": false,
+  "fetched_at": "2026-11-18",
+  "inception": "2020-01-08",
+  "manager": "朱佳,陈皓松",
+  "min_buy": 10.0,
+  "name": "南方中债0-5年中高等级江苏省城投类债券指数A",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": 90,
+    "min_days": 7,
+    "rate": 0.001
+   },
+   {
+    "max_days": null,
+    "min_days": 90,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中低",
+  "size": 2486614401.75,
+  "type": "指数型-固收"
+ },
+ "008627": {
+  "buy_rate": 0.0,
+  "buy_rate_raw": 0.0,
+  "code": "008627",
+  "company": "南方基金",
+  "exchange": false,
+  "fetched_at": "2026-11-18",
+  "inception": "2020-01-08",
+  "manager": "朱佳,陈皓松",
+  "min_buy": 10.0,
+  "name": "南方中债0-5年中高等级江苏省城投类债券指数C",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": 90,
+    "min_days": 7,
+    "rate": 0.001
+   },
+   {
+    "max_days": null,
+    "min_days": 90,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中低",
+  "size": 11061928.13,
+  "type": "指数型-固收"
+ },
  "008702": {
   "buy_rate": 0.0,
   "buy_rate_raw": 0.0,
@@ -592,6 +752,60 @@
   "size": 65347597.44,
   "type": "指数型-股票"
  },
+ "016687": {
+  "buy_rate": 0.0005,
+  "buy_rate_raw": 0.005,
+  "code": "016687",
+  "company": "创金合信基金",
+  "exchange": false,
+  "fetched_at": "2026-11-18",
+  "inception": "2022-10-10",
+  "manager": "吕沂洋,黄佳祥",
+  "min_buy": 99999999999999.0,
+  "name": "创金合信中债长三角中高等级信用债指数A",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": null,
+    "min_days": 7,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中低",
+  "size": 9769272117.12,
+  "type": "指数型-固收"
+ },
+ "016688": {
+  "buy_rate": 0.0,
+  "buy_rate_raw": 0.0,
+  "code": "016688",
+  "company": "创金合信基金",
+  "exchange": false,
+  "fetched_at": "2026-11-18",
+  "inception": "2022-10-10",
+  "manager": "吕沂洋,黄佳祥",
+  "min_buy": 99999999999999.0,
+  "name": "创金合信中债长三角中高等级信用债指数C",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": null,
+    "min_days": 7,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中低",
+  "size": 1117712085.52,
+  "type": "指数型-固收"
+ },
  "020286": {
   "buy_rate": 0.0,
   "buy_rate_raw": 0.0,
@@ -617,6 +831,60 @@
   ],
   "risk": "中低",
   "size": 2323779265.76,
+  "type": "指数型-固收"
+ },
+ "020619": {
+  "buy_rate": 0.0005,
+  "buy_rate_raw": 0.005,
+  "code": "020619",
+  "company": "汇添富基金",
+  "exchange": false,
+  "fetched_at": "2026-11-18",
+  "inception": "2024-02-19",
+  "manager": "杨靖",
+  "min_buy": 100000000000.0,
+  "name": "汇添富投资级信用债指数A",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": null,
+    "min_days": 7,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中低",
+  "size": 46514103290.74,
+  "type": "指数型-固收"
+ },
+ "020620": {
+  "buy_rate": 0.0,
+  "buy_rate_raw": 0.0,
+  "code": "020620",
+  "company": "汇添富基金",
+  "exchange": false,
+  "fetched_at": "2026-11-18",
+  "inception": "2024-02-19",
+  "manager": "杨靖",
+  "min_buy": 100000000000.0,
+  "name": "汇添富投资级信用债指数C",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": null,
+    "min_days": 7,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中低",
+  "size": 1047784533.99,
   "type": "指数型-固收"
  },
  "023411": {
