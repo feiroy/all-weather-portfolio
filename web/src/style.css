@@ -1,6 +1,13 @@
 :root{
   --bg:#F5F6F8; --card:#fff; --ink:#111827; --sub:#4B5563; --muted:#9CA3AF; --line:#EEF0F3;
-  --brand:#1E40AF; --brand-soft:#EEF2FF; --up:#E23B3B; --down:#16A34A;
+  --brand:#1E40AF; --brand-soft:#EEF2FF;
+  /* 涨跌色是全站唯一来源，必须与 utils/chartTheme.js 的 CHART.up/down、
+     allweather/chart_html.py 一致（tests/test_design_tokens.py 会比对）。
+     2026-11-19 之前这里是 #E23B3B/#16A34A，和图表差一档，同一屏两个红。 */
+  --up:#C52828; --down:#16703B;
+  --up-soft:#FEECEC; --down-soft:#E8F7EE;
+  --danger:#C52828;   /* 删除/危险操作：与涨同色，但语义单列，别再用涨色当危险色 */
+  --safe:#16703B;     /* 稳健/正面标签（流动性、体检通过） */
   --van-primary-color:#1E40AF; --van-nav-bar-icon-color:#111827; --van-nav-bar-text-color:#1E40AF;
   --van-tabbar-item-active-color:#1E40AF; --van-cell-group-inset-radius:14px;
 }

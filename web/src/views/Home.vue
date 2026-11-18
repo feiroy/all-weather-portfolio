@@ -147,9 +147,9 @@ async function load(fresh = false) {
 load(); onActivated(() => load()); watch(aid, () => { d.value = peek(url()) || null; load() })
 watch(dataVer, () => load(true))
 const quick = [
-  { t: '收益明细', to: 'period', icon: 'calendar-o', bg: '#FEECEC', c: '#E23B3B' },
+  { t: '收益明细', to: 'period', icon: 'calendar-o', bg: 'var(--up-soft)', c: 'var(--danger)' },
   { t: '和基准比', to: 'compare', icon: 'chart-trending-o', bg: '#EEF2FF', c: '#1E40AF' },
-  { t: '持仓体检', to: 'health', icon: 'shield-o', bg: '#E8F7EE', c: '#16A34A' },
+  { t: '持仓体检', to: 'health', icon: 'shield-o', bg: 'var(--down-soft)', c: 'var(--safe)' },
   { t: '选基配置', to: 'weights', icon: 'apps-o', bg: '#FEF3C7', c: '#B45309' },
 ]
 const statusTitle = computed(() => {

@@ -1,4 +1,5 @@
 <template>
+  <!-- 改状态行/区间控件前先读 docs/rules/h5-charts.md §曲线控件与状态行、§左右滑动与状态行 -->
   <!-- 曲线下方的统一状态行：与 iframe 图表（chart_html.py 的 .state-line）同结构同样式。
        左边说明当前看的是哪一段，右边日历图标 + 可见区间的真实起止日期。 -->
   <div class="chart-state">

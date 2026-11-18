@@ -209,7 +209,7 @@ async function save() {
   } finally { saving.value = false }
 }
 async function remove() {
-  try { await showConfirmDialog({ title: '删除这一笔？', message: '删了持仓和收益会按剩下的记录重算', confirmButtonColor: '#E23B3B' }) } catch { return }
+  try { await showConfirmDialog({ title: '删除这一笔？', message: '删了持仓和收益会按剩下的记录重算', confirmButtonColor: 'var(--danger)' }) } catch { return }
   try { await del(`/api/acct/${aid}/trades/${editIdx}`); showSuccessToast('已删除'); back() } catch (e) { showFailToast(e.message) }
 }
 </script>

@@ -14,7 +14,9 @@
 """
 from __future__ import annotations
 
+import json
 from datetime import date
+from pathlib import Path
 
 OK, WARN, BAD = "ok", "warn", "bad"
 _ICON = {OK: "绿", WARN: "黄", BAD: "红"}
@@ -219,6 +221,42 @@ def strategy_checks(acct: dict) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------------ 策略目标框架
+def backtest_checks() -> list[dict]:
+    """CAGR / MDD / 波动 / 通用红线，掉出目标就红。
+
+    读 `docs/data.json`（`py main.py` 生成），不重跑回测 —— doctor 要秒回。
+    数据过期时按「最后一次回测的数」判断，生成日期写在 detail 里。
+    目标值全部来自 `allweather/targets.py`，本函数只做比对，不存任何阈值。
+    """
+    from . import targets as TG
+
+    path = Path(__file__).resolve().parent.parent / "docs" / "data.json"
+    if not path.exists():
+        return [_c("target.file", WARN, "策略目标：没有 docs/data.json",
+                   "还没有跑过回测，无从比对", "跑一次 py main.py")]
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    gen = str(data.get("generated_at") or "")[:10].replace("-", "/")
+    strategies = data.get("strategies") or {}
+    out = []
+    for t in TG.STRATEGY_TARGETS:
+        entry = strategies.get(t.key)
+        if not entry:
+            out.append(_c(f"target.{t.label}", WARN, f"{t.label}：data.json 里没有这条策略",
+                          "策略改名了？同步 allweather/targets.py 的 key"))
+            continue
+        rows = TG.evaluate(t, entry)
+        miss = [r["metric"] for r in rows if not r["ok"]]
+        out.append(_c(
+            f"target.{t.label}", BAD if miss else OK,
+            f"{t.label}：{'掉出目标 ' + '、'.join(miss) if miss else '全部达标'}",
+            "  ".join(r["text"] for r in rows) + (f"｜回测数据 {gen}" if gen else ""),
+            "" if not miss else "先分清楚是策略退化还是目标定高了：目标定高改 allweather/targets.py，退化就查策略",
+        ))
+    return out
+
+
 # ------------------------------------------------------------------ 汇总
 def run(P=None, acct: dict | None = None, blocking_quotes: bool = False,
         error: str | None = None) -> dict:
@@ -233,6 +271,7 @@ def run(P=None, acct: dict | None = None, blocking_quotes: bool = False,
     checks += nav_checks(acct)
     checks += quote_checks(acct, blocking=blocking_quotes)
     checks += strategy_checks(acct)
+    checks += backtest_checks()
     if P is not None:
         checks += value_checks(P)
         checks += cache_checks(P)

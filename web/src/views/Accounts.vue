@@ -137,7 +137,7 @@ async function askDelete(a) {
   if (list.value.length <= 1) return showFailToast('最后一个账户不能删：先新建一个再来删它')
   try {
     await showConfirmDialog({ title: `删除「${a.name}」？`, message: '移到回收站，交易记录和选基配置都留着，随时可以恢复',
-      confirmButtonColor: '#E23B3B', confirmButtonText: '删除' })
+      confirmButtonColor: 'var(--danger)', confirmButtonText: '删除' })
   } catch { return }
   try { await del(`/api/acct/${a.id}`); showSuccessToast('已移到回收站'); load(true) } catch (e) { showFailToast(e.message) }
 }
@@ -200,7 +200,7 @@ async function restore(t) {
   try { await post(`/api/trash/${t.file}/restore`, {}); showSuccessToast('已恢复'); load(true) } catch (e) { showFailToast(e.message) }
 }
 async function purge(t) {
-  try { await showConfirmDialog({ title: `彻底删除「${t.name}」？`, message: '删了就找不回来了（git 历史里还有）', confirmButtonColor: '#E23B3B', confirmButtonText: '彻底删除' }) } catch { return }
+  try { await showConfirmDialog({ title: `彻底删除「${t.name}」？`, message: '删了就找不回来了（git 历史里还有）', confirmButtonColor: 'var(--danger)', confirmButtonText: '彻底删除' }) } catch { return }
   try { await del(`/api/trash/${t.file}`); load(true) } catch (e) { showFailToast(e.message) }
 }
 </script>

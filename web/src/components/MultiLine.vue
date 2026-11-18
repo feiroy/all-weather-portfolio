@@ -1,4 +1,5 @@
 <template>
+  <!-- 改多基金同图前先读 docs/rules/h5-charts.md（配色避开红绿、图例显隐、tooltip 竖排） -->
   <div class="aw-chart-box">
     <div ref="el" class="aw-chart" :style="{ height: height + 'px' }"></div>
     <ChartState :note="note || sparse" :range="visRange" />

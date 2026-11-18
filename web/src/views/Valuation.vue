@@ -137,8 +137,8 @@ const nLow = computed(() => cnt('低估')), nMid = computed(() => cnt('适中'))
 const lvCls = l => (l === '低估' ? 'sell' : l === '高估' ? 'buy' : 'gray')
 const num = (v, n, u = '') => v == null ? '—' : (+v).toFixed(n) + u
 const pnum = (p, n = 0) => p == null ? '—' : p.toFixed(n) + '%'
-const pctColor = p => p == null ? '#CBD5E1' : p < 30 ? '#16703B' : p > 70 ? '#C52828' : '#94A3B8'
-const pctText = p => p == null ? '#94A3B8' : p < 30 ? '#16703B' : p > 70 ? '#C52828' : '#334155'
+const pctColor = p => p == null ? '#CBD5E1' : p < 30 ? 'var(--down)' : p > 70 ? 'var(--up)' : '#94A3B8'
+const pctText = p => p == null ? '#94A3B8' : p < 30 ? 'var(--down)' : p > 70 ? 'var(--up)' : '#334155'
 const bar = (p, color) => ({ width: Math.max(2, Math.min(100, p || 0)) + '%', background: color })
 const scCls = s => s == null ? 'r2' : s >= 18 ? 'r0' : s >= 14 ? 'r1' : s >= 10 ? 'r2' : s >= 6 ? 'r3' : 'r4'
 // 选中行：默认列表第一行；排序 / 筛选后若已点选的行不在列表里，回退第一行（与 Python 版一致）
@@ -192,7 +192,7 @@ watch(sel, async code => {
 .vt tbody tr.sel{ background:#EFF6FF; }
 .vt tbody tr.sel td:first-child{ box-shadow:inset 3px 0 0 #3B82F6; }
 .vt .r{ text-align:right; } .vt .l{ text-align:left; }
-.ar{ font-style:normal; color:#C52828; }
+.ar{ font-style:normal; color:var(--up); }
 .c-nm{ width:15%; } .c-lv{ width:7%; } .c-pe, .c-pb{ width:7%; } .c-pct{ width:12.5%; }
 .c-dy{ width:7.5%; } .c-roe{ width:7%; } .c-dd{ width:12.5%; } .c-sc{ width:12%; }
 .c-nm b, .c-nm small{ display:block; overflow:hidden; text-overflow:ellipsis; }
@@ -203,17 +203,17 @@ watch(sel, async code => {
 .pc, .dd{ display:flex; align-items:center; justify-content:flex-end; gap:8px; }
 .pc .bar, .dd .bar{ flex:0 1 64px; min-width:24px; height:6px; border-radius:999px; background:#EEF2F7; overflow:hidden; }
 .pc .bar i, .dd .bar i{ display:block; height:100%; border-radius:999px; }
-.dd .bar i{ background:#16703B; }
+.dd .bar i{ background:var(--down); }
 .pc b, .dd b{ font-weight:600; min-width:48px; text-align:right; color:#334155; }
 .sc{ display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:2px 10px 2px 4px; font-size:12px; font-weight:600; border:1px solid transparent; }
 .sc b{ display:inline-flex; align-items:center; justify-content:center; min-width:24px; height:20px; border-radius:999px; font-size:12px; color:#fff; }
-.sc.r0{ background:#F0FDF4; color:#166534; border-color:#BBF7D0; } .sc.r0 b{ background:#16703B; }
+.sc.r0{ background:#F0FDF4; color:#166534; border-color:#BBF7D0; } .sc.r0 b{ background:var(--down); }
 .sc.r1{ background:#F7FEE7; color:#3F6212; border-color:#D9F99D; } .sc.r1 b{ background:#65A30D; }
 .sc.r2{ background:#F8FAFC; color:#475569; border-color:#E2E8F0; } .sc.r2 b{ background:#94A3B8; }
 .sc.r3{ background:#FFFBEB; color:#92400E; border-color:#FDE68A; } .sc.r3 b{ background:#D97706; }
-.sc.r4{ background:#FEF2F2; color:#991B1B; border-color:#FECACA; } .sc.r4 b{ background:#C52828; }
+.sc.r4{ background:#FEF2F2; color:#991B1B; border-color:#FECACA; } .sc.r4 b{ background:var(--up); }
 .foot{ display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; font-size:11.5px; color:var(--muted); line-height:1.6; padding:10px 12px 4px; }
-.foot b{ color:#475569; font-weight:600; } .foot b.g{ color:#16703B; } .foot b.r{ color:#C52828; }
+.foot b{ color:#475569; font-weight:600; } .foot b.g{ color:var(--down); } .foot b.r{ color:var(--up); }
 /* 详情：内嵌在表格下方，9 格 KPI + 双面板 PE/PB 曲线 */
 /* 图表区必须是白卡片：和其他页的曲线卡一样（原来只有一条 border-top，图表直接铺在灰底上，
    用户 2026-11-08：「这个为啥没有白色背景，其他曲线都有的」） */
@@ -221,11 +221,7 @@ watch(sel, async code => {
 .d-head{ display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 .d-title{ font-size:16px; font-weight:650; color:#0F172A; }
 .d-title small{ font-size:12px; color:#94A3B8; font-weight:400; margin-left:8px; }
-.seg{ display:flex; gap:2px; border-bottom:1px solid var(--line); }
-.seg button{ font:inherit; font-size:13px; border:0; border-bottom:2px solid transparent; background:transparent; color:#475569;
-  padding:8px 12px; margin-bottom:-1px; cursor:pointer; white-space:nowrap; }
-.seg button:hover{ color:#0F172A; }
-.seg button.on{ color:#C52828; font-weight:600; border-bottom-color:#C52828; }
+/* .seg 样式已随「红色下划线 tab → .seg2 分段控件」下线，2026-11-19 删（模板里已无 class="seg"） */
 /* 9 项固定 9 等分（窄屏 3×3）：flex 自动换行会排成 8+1，「评分」孤零零占一行还留一大片空白 */
 .d-kpi{ display:grid; grid-template-columns:repeat(9,1fr); gap:1px; background:#EEF2F7; margin-top:14px;
   border:1px solid #EEF2F7; border-radius:12px; overflow:hidden; }

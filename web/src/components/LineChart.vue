@@ -1,4 +1,5 @@
 <template>
+  <!-- 改曲线前先读 docs/rules/h5-charts.md（数据点/图例/买卖点/tooltip/日期格式全站统一，硬约束） -->
   <div class="aw-chart-box">
     <div ref="el" class="aw-chart" :style="{ height: height + 'px' }"></div>
     <!-- 状态行所有曲线都挂（含不可滑动的概览小图）：起止日期本身就是有用信息，

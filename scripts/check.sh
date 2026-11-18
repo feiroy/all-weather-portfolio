@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 开发结束必跑：单元测试 + 数据/口径自检。
 #
-#   ./myenv/bin/python scripts/check.sh     # 也可以 bash scripts/check.sh
+#   bash scripts/check.sh                   # 或 ./scripts/check.sh
 #
 # 任何一项红都返回 1。不要用「环境问题」「不影响」绕过 —— 先看堆栈、先试着修。
 set -uo pipefail

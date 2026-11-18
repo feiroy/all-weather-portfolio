@@ -114,7 +114,7 @@ const wk = s => '周' + '日一二三四五六'[new Date(s).getDay()]
 const edit = t => router.push({ path: `/a/${aid}/record`, query: { edit: t.i } })
 async function remove(t) {
   try {
-    await showConfirmDialog({ title: '删除这一笔？', message: `${t.date} ${t.side} ${t.name || ''} ¥${money(t.amount)}\n删了持仓和收益会按剩下的记录重算`, confirmButtonColor: '#E23B3B' })
+    await showConfirmDialog({ title: '删除这一笔？', message: `${t.date} ${t.side} ${t.name || ''} ¥${money(t.amount)}\n删了持仓和收益会按剩下的记录重算`, confirmButtonColor: 'var(--danger)' })
   } catch { return }
   try { await del(`${url}/${t.i}`); showSuccessToast('已删除'); load(true) } catch (e) { showFailToast(e.message) }
 }
@@ -146,7 +146,7 @@ async function remove(t) {
 .t2{ font-size:12px; color:var(--muted); margin-top:3px; }
 .trow :deep(.van-cell__title){ flex:1.8; min-width:0; }
 .ta{ font-size:15px; } .ta.gray{ color:var(--ink); }
-.tag.liq{ color:#fff; background:#16A34A; }
+.tag.liq{ color:#fff; background:var(--safe); }
 .del{ height:100%; }
 @media (min-width:900px){ .ptitle{ padding-top:16px; } }
 </style>

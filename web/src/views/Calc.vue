@@ -226,7 +226,7 @@ function pxNote(o) {
 .o1{ display:flex; align-items:center; gap:6px; }
 .on{ flex:1; min-width:0; font-size:15px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
 .oa{ font-size:17px; font-weight:700; }
-.tag.liq{ color:#fff; background:#16A34A; }
+.tag.liq{ color:#fff; background:var(--safe); }
 .o2{ font-size:12px; color:var(--muted); margin-top:4px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .o3{ display:flex; align-items:center; font-size:12.5px; color:var(--sub);
   margin-top:6px; gap:6px 12px; flex-wrap:wrap; }

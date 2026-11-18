@@ -140,7 +140,7 @@ function build() {
     },
     visualMap: {
       show: false, min: -maxAbs.value, max: maxAbs.value, calculable: false,
-      inRange: { color: ['#16703B', '#F7F9F8', '#C52828'] },   // 跌绿 → 近白 → 涨红
+      inRange: { color: [CHART.down, '#F7F9F8', CHART.up] },   // 跌绿 → 近白 → 涨红
     },
     // 与全站时间轴同一套：只留 inside（禁止 slider 滑块条）。
     // 水平拖动自己接管（见 onPanDown）：热力图的格子上按下时 ECharts 自带的 moveOnMouseMove
