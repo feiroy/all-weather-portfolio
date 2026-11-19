@@ -311,6 +311,29 @@ class TestMailHtml(unittest.TestCase):
         self.assertIn("font-size:30px", first_card, "今日是主角，字号最大")
         self.assertIn("font-size:19px", first_card, "累计是次角，小今日一档")
 
+    def test_big_numbers_do_not_collide(self):
+        """2026-11-19 用户：「收益大的时候会不会今日和累计的数字重在一起」。
+
+        实测百万级并排会把累计顶出卡片右边缘（手机上直接看不见），所以按长度缩字号，
+        缩到底就改成上下两行；两个数都必须完整出现。
+        """
+        big = _summ(today=1_234_567.89, pct=12.34, pnl=12_345_678.90, pnl_pct=123.45)
+        card = html_of(main=big).split("模拟实操")[0]
+        self.assertIn("+1,234,567.89", card)
+        self.assertIn("+12,345,678.90", card)
+        self.assertIn("累计收益", card)
+        self.assertEqual(card.count('valign="top"'), 0, "大额时改上下两行，不能再并排挤")
+
+    def test_fit_totals_scales_then_stacks(self):
+        f = BRIEF._fit_totals
+        self.assertEqual(f("+123.45", "+456.78"), (30, 19, False), "小额保持 30/19 并排")
+        self.assertEqual(f("+12,345.67", "+123,456.78"), (24, 15, False), "中等就缩字号，仍并排")
+        st, sp, stack = f("+1,234,567.89", "+12,345,678.90")
+        self.assertTrue(stack, "再大就换行，不许缩到看不见")
+        for s, size in (("+1,234,567.89", st), ("+12,345,678.90", sp)):
+            self.assertLessEqual(BRIEF._text_w(s, size), BRIEF.NARROW,
+                                 "换行后每行都得装得进手机宽度")
+
     def test_missing_nav_no_detail_table(self):
         h = html_of(main=_summ(asof=YDAY))
         self.assertIn("今天的净值还没出来", h)

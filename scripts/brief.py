@@ -194,6 +194,30 @@ def _short(iso: str) -> str:
     return iso[5:].replace("-", "/") if len(iso) >= 10 else iso
 
 
+MONO_W = 0.62   # 等宽字体里数字/符号的字宽 ≈ 0.62em，用来估一行数字占多宽
+NARROW = 300    # 手机上真能用的宽度：375 视口 − 页面左右留白 − 卡片内边距，往紧了算
+
+
+def _text_w(s: str, size: int) -> float:
+    """粗估这段字在 size 字号下有多宽：数字/符号按 0.62em，中文按 1em。"""
+    return sum(size if ord(c) > 0x2E80 else size * MONO_W for c in s)
+
+
+def _fit_totals(today_s: str, pnl_s: str) -> tuple[int, int, bool]:
+    """两个总数并排时各用多大字号；挤不下就退成上下两行（第三位 True）。
+
+    2026-11-19 用户问「收益大的时候会不会今日和累计重在一起」—— 实测百万级时
+    累计会被挤出卡片右边。所以这里按字符数估宽度：先缩字号，缩到底还挤就换行，
+    绝不让两个数撞在一起。缩到 24px 以下就不缩了 —— 再小「今日」就不像主角了。
+    """
+    for st, sp in ((30, 19), (27, 17), (24, 15)):
+        if _text_w(today_s, st) + _text_w(pnl_s, sp) + 26 <= NARROW:
+            return st, sp, False
+    st = next((s for s in (26, 24, 22, 20, 18) if _text_w(today_s, s) <= NARROW), 16)
+    sp = next((s for s in (18, 17, 16, 15, 14) if _text_w(pnl_s, s) <= NARROW), 13)
+    return st, sp, True
+
+
 def _fund_table_html(funds: list[dict]) -> str:
     """明细表：名字占满左边，金额和涨跌靠右等宽对齐，手机上竖着扫得下来。"""
     th = f"padding:0 0 6px;font-size:11px;color:{MUTED};letter-spacing:.5px;"
@@ -258,33 +282,47 @@ def _acct_card_html(S, aid: str, now: pd.Timestamp) -> str:
         # 免得两个总数纵向各占一层、中间再夹分隔线，把明细压到很下面。
         pnl = float(summ.get("pnl") or 0)
         pc = _tone(pnl)
-        pnl_txt, pnl_pct_txt = _esc(_money(pnl)), _esc(_pct(summ.get("pnl_pct")))
+        pnl_s = _money(pnl)
+        pnl_txt, pnl_pct_txt = _esc(pnl_s), _esc(_pct(summ.get("pnl_pct")))
         if summ.get("today_state") == "待更新":
             cnt = pending or summ.get("today_pending") or 0
-            big = (f'<div style="margin-top:5px;font-size:26px;line-height:1.15;font-weight:600;'
-                   f'color:{MUTED};">待公布</div>')
+            today_s, tc, tail = "待公布", MUTED, ""
             sub = f'<div style="margin-top:5px;font-size:12px;color:{MUTED};">{cnt} 只净值未出</div>'
         else:
             today = float(summ.get("today") or 0)
-            c = _tone(today)
+            today_s, tc = _money(today), _tone(today)
             tail = (f'<span style="font-family:{SANS};font-size:11px;color:{MUTED};">'
                     f'　· {pending} 只未出</span>') if pending else ""
-            big = (f'<div style="margin-top:5px;font-size:30px;line-height:1.1;font-weight:600;'
-                   f'font-family:{MONO};color:{c};">{_esc(_money(today))}</div>')
-            sub = (f'<div style="margin-top:5px;font-size:12px;font-family:{MONO};color:{c};">'
+            sub = (f'<div style="margin-top:5px;font-size:12px;font-family:{MONO};color:{tc};">'
                    f'{_esc(_pct(summ.get("today_pct")))}{tail}</div>')
 
+        # 金额一大就按长度缩字号，缩到底还挤就改成上下两行（用户 2026-11-19 问会不会撞一起）
+        st, sp, stack = _fit_totals(today_s, pnl_s)
+        hero = (f'<div style="margin-top:5px;font-size:{st}px;line-height:1.1;font-weight:600;'
+                f'font-family:{MONO};color:{tc};white-space:nowrap;">{_esc(today_s)}</div>')
         lab = f"font-size:11px;letter-spacing:1px;color:{MUTED};"
-        rows.append(
-            f'<tr><td style="padding:8px 20px 0;">'
-            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
-            f'<td valign="top"><div style="{lab}">今日收益</div>{big}{sub}</td>'
-            f'<td align="right" valign="top"><div style="{lab}">累计收益</div>'
-            f'<div style="margin-top:9px;font-size:19px;line-height:1.2;font-weight:600;'
-            f'font-family:{MONO};color:{pc};white-space:nowrap;">{pnl_txt}</div>'
-            f'<div style="margin-top:4px;font-size:11px;font-family:{MONO};color:{pc};">'
-            f'{pnl_pct_txt}</div></td>'
-            f'</tr></table></td></tr>')
+        if stack:
+            # 换成上下两行时，累计也用「标签在上、数字在下」，和今日一样对左，
+            # 涨跌幅跟在数字后面 —— 千万级也不会被挤成孤立的一行。
+            rows.append(
+                f'<tr><td style="padding:8px 20px 0;">'
+                f'<div style="{lab}">今日收益</div>{hero}{sub}'
+                f'<div style="margin-top:12px;"><div style="{lab}">累计收益</div>'
+                f'<div style="margin-top:5px;font-size:{sp}px;line-height:1.2;font-weight:600;'
+                f'font-family:{MONO};color:{pc};white-space:nowrap;">{pnl_txt}'
+                f'<span style="margin-left:4px;font-size:12px;font-weight:400;">'
+                f'（{pnl_pct_txt}）</span></div></div></td></tr>')
+        else:
+            rows.append(
+                f'<tr><td style="padding:8px 20px 0;">'
+                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+                f'<td valign="top"><div style="{lab}">今日收益</div>{hero}{sub}</td>'
+                f'<td align="right" valign="top"><div style="{lab}">累计收益</div>'
+                f'<div style="margin-top:9px;font-size:{sp}px;line-height:1.2;font-weight:600;'
+                f'font-family:{MONO};color:{pc};white-space:nowrap;">{pnl_txt}</div>'
+                f'<div style="margin-top:4px;font-size:11px;font-family:{MONO};color:{pc};">'
+                f'{pnl_pct_txt}</div></td>'
+                f'</tr></table></td></tr>')
 
         if funds:
             rows.append(f'<tr><td style="padding:14px 20px;">{_fund_table_html(funds)}</td></tr>')
