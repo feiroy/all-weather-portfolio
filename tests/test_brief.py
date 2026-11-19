@@ -327,12 +327,36 @@ class TestMailHtml(unittest.TestCase):
     def test_fit_totals_scales_then_stacks(self):
         f = BRIEF._fit_totals
         self.assertEqual(f("+123.45", "+456.78"), (30, 19, False), "小额保持 30/19 并排")
-        self.assertEqual(f("+12,345.67", "+123,456.78"), (24, 15, False), "中等就缩字号，仍并排")
+        self.assertEqual(f("-1,234.56", "-9,143.98"), (24, 15, False), "中等就缩字号，仍并排")
         st, sp, stack = f("+1,234,567.89", "+12,345,678.90")
         self.assertTrue(stack, "再大就换行，不许缩到看不见")
         for s, size in (("+1,234,567.89", st), ("+12,345,678.90", sp)):
             self.assertLessEqual(BRIEF._text_w(s, size), BRIEF.NARROW,
                                  "换行后每行都得装得进手机宽度")
+
+    def test_small_text_contrast(self):
+        """11px 的标签 / 基金代码也得看得清：MUTED 对白底至少 4.5:1。
+
+        2026-11-19 量过：原来的 #9CA3AF 只有 2.54:1，11px 下糊成一片；
+        换成 #6B7280 后 4.83:1。以后谁把 MUTED 调浅，这条会红。
+        """
+        def lum(h):
+            h = h.lstrip("#")
+            c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+            f = lambda v: v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+            return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+
+        ratio = 1.05 / (lum(BRIEF.MUTED) + 0.05)
+        self.assertGreaterEqual(ratio, 4.5, f"小字对比度只有 {ratio:.2f}:1")
+
+    def test_narrow_screen_fallback(self):
+        """窄屏兜底：≤320 两个总数换上下两行，≤250 再缩字号并把明细摊开。"""
+        h = html_of()
+        self.assertIn("max-width:320px", h)
+        self.assertIn('class="aw-totals"', h)
+        self.assertIn("max-width:250px", h)
+        self.assertIn('class="aw-funds"', h)
+        self.assertIn('class="aw-thead"', h)
 
     def test_missing_nav_no_detail_table(self):
         h = html_of(main=_summ(asof=YDAY))

@@ -165,11 +165,17 @@ def build_mail(now: pd.Timestamp | None = None) -> str:
 # 色值照抄 web/src/style.css 的 token（--up / --down / --ink / --sub / --muted / --line），
 # 邮件和页面才是同一套观感；涨红跌绿这条也一样，别在邮件里另起一套。
 UP, DOWN, FLAT = "#C52828", "#16703B", "#6B7280"
-INK, SUB, MUTED = "#111827", "#4B5563", "#9CA3AF"
+INK, SUB = "#111827", "#4B5563"
+# 小字（标签 / 代码 / 待公布 / 未出只数）不能再用 --muted #9CA3AF：它在白底只有 2.54:1，
+# 11px 下基本糊成一片。改成 FLAT 同一个中性灰 #6B7280（4.83:1），量过再写。
+MUTED = "#6B7280"
 LINE, HAIR, BRAND, BRAND_SOFT, PAGE = "#EEF0F3", "#F3F4F6", "#1E40AF", "#EEF2FF", "#F5F6F8"
+# 卡片边缘：LINE #EEF0F3 对页面底只有 1.06:1，手机上卡片边界等于没有；
+# #DDE1E6 对页面底 1.21、对白 1.31，刚好能看出轮廓又不抢内容。
+EDGE = "#DDE1E6"
 MONO = "'SF Mono',ui-monospace,Menlo,Consolas,monospace"
 SANS = "-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif"
-CARD_BOX = (f"max-width:560px;margin:0 auto;background:#fff;border:1px solid {LINE};"
+CARD_BOX = (f"max-width:560px;margin:0 auto;background:#fff;border:1px solid {EDGE};"
             f"border-radius:14px;border-collapse:separate;font-family:{SANS};")
 
 
@@ -195,7 +201,10 @@ def _short(iso: str) -> str:
 
 
 MONO_W = 0.62   # 等宽字体里数字/符号的字宽 ≈ 0.62em，用来估一行数字占多宽
-NARROW = 300    # 手机上真能用的宽度：375 视口 − 页面左右留白 − 卡片内边距，往紧了算
+# 按最窄的 320 视口算可用宽度：320 − 页面留白 28 − 边框 2 − 卡片内边距 40 = 250。
+# 之前按 300 算（对应 375），在 320 上稍长一点的数字就会溢出；宁可 375 上偶尔早换行，
+# 也不能在小屏上把数字裁掉 —— 邮箱里裁掉等于没有这个数。
+NARROW = 250
 
 
 def _text_w(s: str, size: int) -> float:
@@ -221,7 +230,7 @@ def _fit_totals(today_s: str, pnl_s: str) -> tuple[int, int, bool]:
 def _fund_table_html(funds: list[dict]) -> str:
     """明细表：名字占满左边，金额和涨跌靠右等宽对齐，手机上竖着扫得下来。"""
     th = f"padding:0 0 6px;font-size:11px;color:{MUTED};letter-spacing:.5px;"
-    trs = ["<tr>"
+    trs = ['<tr class="aw-thead">'
            f'<td style="{th}">基金</td>'
            f'<td align="right" style="{th}">今日</td>'
            f'<td align="right" width="64" style="{th}">涨跌</td>'
@@ -244,12 +253,12 @@ def _fund_table_html(funds: list[dict]) -> str:
                    f'<td style="{cell}"><div style="font-size:13px;color:{SUB};line-height:1.45;">'
                    f'{_esc(r["name"])}</div>{code_line}</td>'
                    f'<td align="right" style="{cell}font-family:{MONO};font-size:13px;color:{c};'
-                   f'white-space:nowrap;vertical-align:top;">{amt}</td>'
+                   f'overflow-wrap:anywhere;vertical-align:top;">{amt}</td>'
                    f'<td align="right" style="{cell}font-family:{MONO};font-size:12px;color:{c};'
-                   f'white-space:nowrap;vertical-align:top;">{pct}</td>'
+                   f'overflow-wrap:anywhere;vertical-align:top;">{pct}</td>'
                    "</tr>")
-    return ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
-            f'style="border-collapse:collapse;">{"".join(trs)}</table>')
+    return ('<table role="presentation" class="aw-funds" width="100%" cellpadding="0" '
+            f'cellspacing="0" border="0" style="border-collapse:collapse;">{"".join(trs)}</table>')
 
 
 def _acct_card_html(S, aid: str, now: pd.Timestamp) -> str:
@@ -298,8 +307,9 @@ def _acct_card_html(S, aid: str, now: pd.Timestamp) -> str:
 
         # 金额一大就按长度缩字号，缩到底还挤就改成上下两行（用户 2026-11-19 问会不会撞一起）
         st, sp, stack = _fit_totals(today_s, pnl_s)
-        hero = (f'<div style="margin-top:5px;font-size:{st}px;line-height:1.1;font-weight:600;'
-                f'font-family:{MONO};color:{tc};white-space:nowrap;">{_esc(today_s)}</div>')
+        hero = (f'<div class="aw-hero" style="margin-top:5px;font-size:{st}px;line-height:1.1;'
+                f'font-weight:600;font-family:{MONO};color:{tc};'
+                f'overflow-wrap:anywhere;">{_esc(today_s)}</div>')
         lab = f"font-size:11px;letter-spacing:1px;color:{MUTED};"
         if stack:
             # 换成上下两行时，累计也用「标签在上、数字在下」，和今日一样对左，
@@ -309,17 +319,18 @@ def _acct_card_html(S, aid: str, now: pd.Timestamp) -> str:
                 f'<div style="{lab}">今日收益</div>{hero}{sub}'
                 f'<div style="margin-top:12px;"><div style="{lab}">累计收益</div>'
                 f'<div style="margin-top:5px;font-size:{sp}px;line-height:1.2;font-weight:600;'
-                f'font-family:{MONO};color:{pc};white-space:nowrap;">{pnl_txt}'
+                f'font-family:{MONO};color:{pc};overflow-wrap:anywhere;">{pnl_txt}'
                 f'<span style="margin-left:4px;font-size:12px;font-weight:400;">'
                 f'（{pnl_pct_txt}）</span></div></div></td></tr>')
         else:
             rows.append(
                 f'<tr><td style="padding:8px 20px 0;">'
-                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+                f'<table role="presentation" class="aw-totals" width="100%" cellpadding="0" '
+                f'cellspacing="0" border="0"><tr>'
                 f'<td valign="top"><div style="{lab}">今日收益</div>{hero}{sub}</td>'
                 f'<td align="right" valign="top"><div style="{lab}">累计收益</div>'
                 f'<div style="margin-top:9px;font-size:{sp}px;line-height:1.2;font-weight:600;'
-                f'font-family:{MONO};color:{pc};white-space:nowrap;">{pnl_txt}</div>'
+                f'font-family:{MONO};color:{pc};overflow-wrap:anywhere;">{pnl_txt}</div>'
                 f'<div style="margin-top:4px;font-size:11px;font-family:{MONO};color:{pc};">'
                 f'{pnl_pct_txt}</div></td>'
                 f'</tr></table></td></tr>')
@@ -336,15 +347,31 @@ def _acct_card_html(S, aid: str, now: pd.Timestamp) -> str:
 def build_mail_html(now: pd.Timestamp | None = None) -> str:
     """整封邮件的 HTML 正文：浅灰底 + 每个账户一张白卡，涨跌带颜色。
 
-    只写行内样式、只用 table 排版 —— 邮件客户端会剥掉 <style>，也不认 flex/grid。
+    正文只用行内样式、只用 table 排版 —— 有些客户端会剥掉 <style>，也不认 flex/grid。
+    顶部那段 <style> 只是增强：窄屏把两个总数从并排改成上下两行。被剥掉也不影响读，
+    行内字号本身已按 320 视口的可用宽度算过（见 NARROW）。
     """
     now = now or pd.Timestamp.now()
     S = _server()
     ids = [x["id"] for x in AC.list_accounts()]
+    # ≤320 时两栏再也挤不下，硬放会把数字断成竖条（2026-11-19 实测 187px 就是这样）；
+    # ≤250（手机 200% 缩放）再缩一档字号，并把明细表摊成每行一块，别把金额挤成竖排。
+    narrow = ('<style>@media only screen and (max-width:320px){'
+              '.aw-totals,.aw-totals tbody,.aw-totals tr,.aw-totals td{'
+              'display:block!important;width:auto!important;}'
+              '.aw-totals td{text-align:left!important;}'
+              '.aw-totals td+td{margin-top:12px;}}'
+              '@media only screen and (max-width:250px){'
+              '.aw-hero{font-size:20px!important;}'
+              '.aw-funds,.aw-funds tbody,.aw-funds tr,.aw-funds td{'
+              'display:block!important;width:auto!important;}'
+              '.aw-funds td{text-align:left!important;}'
+              '.aw-funds tr.aw-thead{display:none!important;}}'
+              '</style>')
     head = ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
             f'style="max-width:560px;margin:0 auto;font-family:{SANS};">'
             '<tr><td style="padding:2px 0 14px 4px;">'
-            f'<div style="font-size:11px;letter-spacing:3px;color:{MUTED};">收益简报</div>'
+            f'<div style="font-size:11px;letter-spacing:3px;color:{SUB};">收益简报</div>'
             f'<div style="margin-top:6px;font-size:24px;font-weight:600;font-family:{MONO};'
             f'color:{INK};">{now:%Y/%m/%d}</div></td></tr></table>')
     if not ids:
@@ -353,10 +380,10 @@ def build_mail_html(now: pd.Timestamp | None = None) -> str:
                 f'color:{SUB};">还没有账户。</td></tr></table>')
     else:
         spacer = ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-                  'border="0" style="max-width:560px;margin:0 auto;"><tr><td style="height:12px;'
-                  'line-height:12px;font-size:0;">&nbsp;</td></tr></table>')
+                  'border="0" style="max-width:560px;margin:0 auto;"><tr><td style="height:16px;'
+                  'line-height:16px;font-size:0;">&nbsp;</td></tr></table>')
         body = spacer.join(_acct_card_html(S, aid, now) for aid in ids)
-    return f'<div style="background:{PAGE};padding:26px 14px;">{head}{body}</div>'
+    return f'{narrow}<div style="background:{PAGE};padding:26px 14px;">{head}{body}</div>'
 
 
 def build(now: pd.Timestamp | None = None) -> str:
