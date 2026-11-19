@@ -498,15 +498,26 @@ class Portfolio:
             slot_mv = sum(it["mv"] for it in items if not it["dup"])
             mv_total += slot_mv
             slot_w = (slot_mv / asset) if asset else 0.0
-            moved = abs(tgt - slot_mv) >= max(1.0, asset * 0.005)
+            # 位置里有「占比 0」的基金（2026-11-20 用户口径：0 = 不准备持有）→ 必须重排：
+            # 它要清仓，同位置的其余基金接下这笔钱，不能因为「位置整体看着没偏」就不动。
+            has_zero = any(it["x"] <= 0 for it in items)
+            moved = has_zero or abs(tgt - slot_mv) >= max(1.0, asset * 0.005)
             for i, it in enumerate(items):
                 f = it["f"]
+                clear = it["x"] <= 0
                 diff = (tgt * it["x"] - it["mv"]) if moved else 0.0
                 side, qty, amt, note, liq = "", 0.0, 0.0, "", False
                 if it["px"] <= 0:
                     note = "缺净值"
                 elif it["dup"]:
                     note = f'已在「{HG.slot_label(h, it["dup"])}」计入'
+                elif clear:
+                    # 占比 0：目标市值就是 0，有份额就卖光，且不受最小下单金额拦（否则零股永远清不掉）
+                    if it["shares"] > 0:
+                        qty, amt = float(it["shares"]), float(it["shares"]) * it["px"]
+                        side, sell_total, liq = "卖出", sell_total + amt, True
+                    else:
+                        note = "占比 0，不持有"
                 elif not moved or abs(diff) < min_order(tgt * it["x"], asset):
                     note = ""
                 else:

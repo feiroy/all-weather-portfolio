@@ -995,10 +995,12 @@ async def edit_holdings(request, aid, P, a):
                 f["unit"] = "股" if b.get("unit") == "股" else "份额"
                 f["lot"] = 100 if f["unit"] == "股" else 1
     elif op == "shares":
-        vals = {str(k): float(v or 0) for k, v in (b.get("shares") or {}).items()}
+        # 占比按「填的数字 / 合计」归一；全部填 0 = 这个位置一只都不准备持有（调仓会清仓），
+        # 不能回退成等权 —— 那样用户填的 0 会被偷偷改成「大家平分」。
+        vals = {str(k): max(0.0, float(v or 0)) for k, v in (b.get("shares") or {}).items()}
         tot = sum(vals.values())
         for f in slot["funds"]:
-            f["share"] = round(vals.get(f["code"], 0) / tot, 6) if tot > 0 else round(1 / len(slot["funds"]), 6)
+            f["share"] = round(vals.get(f["code"], 0) / tot, 6) if tot > 0 else 0.0
     elif op == "reset":                      # 只恢复这一个位置
         slot = HG._default_holdings()[s]
     else:

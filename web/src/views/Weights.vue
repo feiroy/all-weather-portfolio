@@ -56,7 +56,9 @@
                   <!-- 场内才有溢价：现价单独一行，徽标不跟代码挤在一起被省略号吃掉 -->
                   <small v-if="f.unit === '股' && pq[f.code]?.ok" class="qx">
                     现价 {{ pq[f.code].price }} <PremiumTag :q="pq[f.code]" />
-                  </small></div>
+                  </small>
+                  <!-- 占比 0 = 不准备持有：调仓会卖出全部，新钱一分不给，别让人以为只是「少买点」 -->
+                  <small v-if="s.funds.length > 1 && !f.share" class="zero">占比 0 · 不持有，调仓卖出全部</small></div>
                 <span class="seg2 u"><button :class="{ on: f.unit === '股' }" @click="op(s, { op: 'unit', code: f.code, unit: '股' })">场内</button>
                   <button :class="{ on: f.unit !== '股' }" @click="op(s, { op: 'unit', code: f.code, unit: '份额' })">场外</button></span>
                 <input v-if="s.funds.length > 1" class="sh num" type="number" :value="Math.round(f.share * 100)" @change="e => setShare(s, f, e.target.value)" /><span v-if="s.funds.length > 1" class="pc">%</span>
@@ -70,7 +72,7 @@
             <p v-else class="offt">关掉的位置不买；它的目标权重按同桶分给别的位置</p>
           </div>
         </div>
-        <p class="empty-tip">一个位置挂多只时按占比分钱（会自动归一）；场内按股一手 100 股，场外按金额申购</p>
+        <p class="empty-tip">一个位置挂多只时按占比分钱（会自动归一）；占比 0 = 不准备持有（调仓卖出全部、新钱不买）；场内按股一手 100 股，场外按金额申购</p>
       </div>
     </div>
     <van-popup v-model:show="addShow" position="bottom" round closeable :style="{ height: '70vh' }">
@@ -188,6 +190,7 @@ async function add(r) {
 .fn{ flex:1; min-width:0; font-size:13.5px; } .fn div{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .fn small{ display:block; font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 /* 现价 + 溢价徽标：单独一行，flex 排，徽标不被截断 */
 .fn .qx{ display:flex; align-items:center; gap:5px; margin-top:2px; }
+.fn .zero{ color:var(--danger); margin-top:2px; }
 .u button{ padding:3px 8px; font-size:11.5px; }
 .sh{ width:40px; border:1px solid var(--line); border-radius:6px; padding:3px 4px; text-align:right; font-size:13px; }
 .pc{ font-size:12px; color:var(--muted); margin-left:-4px; }

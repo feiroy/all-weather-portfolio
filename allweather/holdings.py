@@ -57,30 +57,43 @@ _FUND_KEYS = ("code", "name", "unit", "lot", "min_amount", "share")
 
 
 def _fund(f: dict) -> dict:
-    """把一只基金补齐成完整字段（缺省：场内按股 100 一手、场外按份额 1 元起）。"""
+    """把一只基金补齐成完整字段（缺省：场内按股 100 一手、场外按份额 1 元起）。
+
+    ``share`` 区分「没配过」和「配成 0」：没配过留 ``None``（后面按等权兜底），
+    显式写 0 就是 0 —— 0 的语义见 `_norm_slot`。
+    """
     code = str(f.get("code") or "").strip()
     unit = str(f.get("unit") or "股")
+    sh = f.get("share")
     return {
         "code": code,
         "name": str(f.get("name") or ""),
         "unit": unit,
         "lot": int(f.get("lot") or (100 if unit == "股" else 1)),
         "min_amount": float(f.get("min_amount") or 1.0),
-        "share": float(f.get("share") or 0.0),
+        "share": None if sh is None else float(sh),
     }
 
 
 def _norm_slot(h: dict | None) -> dict:
-    """位置配置规范化：统一成 {"on": bool, "label": str, "funds": [...]}；旧的单只结构自动迁移。"""
+    """位置配置规范化：统一成 {"on": bool, "label": str, "funds": [...]}；旧的单只结构自动迁移。
+
+    位置内占比（share）的口径（2026-11-20 用户定：0 = 不准备持有）：
+    - **一只都没配过**（老配置迁移、刚建的位置）→ 等权，否则整只基金分不到钱；
+    - **显式 0** → 就是 0：这只当没有，调仓卖出全部，新钱一分不给（见 `share_of` / `plan_invest`）；
+    - 有部分配了、部分没配 → 没配的按 0 算（等同于不持有），不让「漏填」变成「自动分钱」。
+    """
     h = h if isinstance(h, dict) else {}
     raw = h.get("funds")
     if not isinstance(raw, list):
         raw = [{k: h[k] for k in _FUND_KEYS if h.get(k) is not None}] if h.get("code") else []
     out = [_fund(f) for f in raw if isinstance(f, dict) and str(f.get("code") or "").strip()]
-    # 占比全为 0（新加的第二只、或手改过）→ 等权，避免整只基金分不到钱
-    if out and sum(f["share"] for f in out) <= 0:
+    if out and all(f["share"] is None for f in out):
         for f in out:
             f["share"] = round(1.0 / len(out), 6)
+    else:
+        for f in out:
+            f["share"] = max(0.0, float(f["share"] or 0.0))
     # label 只有自定义位置（绑定自定义策略时自动建的）才会有值；内置位置留给 SLOT_LABEL
     return {"on": bool(h.get("on", True)), "label": str(h.get("label") or ""), "funds": out}
 
@@ -142,7 +155,8 @@ def ensure_slots(holdings: dict, strategy_funds: dict) -> tuple[dict, list[str]]
         code = str(info.get("code") or key)
         name = str(info.get("name") or code)
         out[key] = {"on": True, "label": name,
-                    "funds": [_fund({"code": code, "name": name, "unit": default_unit(code)})]}
+                    "funds": [_fund({"code": code, "name": name,
+                                     "unit": default_unit(code), "share": 1.0})]}
         added.append(key)
     return out, added
 
@@ -165,14 +179,20 @@ def codes(h: dict | None) -> list[str]:
 
 
 def share_of(h: dict | None) -> list[float]:
-    """位置内各基金的资金占比，按顺序与 funds() 对齐，已归一化到 1。"""
+    """位置内各基金的资金占比，按顺序与 funds() 对齐，已归一化到 1。
+
+    显式 0 = 不准备持有（2026-11-20 用户定的口径）：原样返回 0，不再被「全 0 补等权」兜回来。
+    只有**一只都没配过占比**时才等权，那是老配置迁移/刚建位置的状态。
+    """
     fs = funds(h)
     if not fs:
         return []
+    if all(f.get("share") is None for f in fs):
+        return [1.0 / len(fs)] * len(fs)
     raw = [max(0.0, float(f.get("share") or 0.0)) for f in fs]
     total = sum(raw)
-    if total <= 0:
-        return [1.0 / len(fs)] * len(fs)
+    if total <= 0:                  # 全部显式 0 → 这个位置一只都不持有
+        return [0.0] * len(fs)
     return [x / total for x in raw]
 
 
@@ -196,27 +216,30 @@ def fund_meta(holdings: dict, code: str) -> tuple[str | None, dict]:
 
 
 def add_fund(h: dict | None, code: str, name: str = "", unit: str | None = None) -> dict:
-    """往某个位置加一只基金（已存在则原样返回）；占比按等权重算。
+    """往某个位置加一只基金（已存在则原样返回）；新基金拿一份「等权」的钱。
 
     unit 为空时按代码猜（场外份额 / 场内股），猜错了在「我的持仓」表里改。
+    已有基金**按原比例保留**，新基金补一份平均占比 —— 不能像原来那样把大家全设成等权，
+    否则位置里被设成 0%（准备清仓）的那只会被顺手复活。
     """
     slot = _norm_slot(h)
     if any(f["code"] == code for f in slot["funds"]):
         return slot
+    pos = [float(f["share"] or 0.0) for f in slot["funds"]]
+    unit_w = (sum(pos) / len([p for p in pos if p > 0])) if any(p > 0 for p in pos) else 1.0
     slot["funds"].append(_fund({"code": code, "name": name or code,
-                               "unit": unit or default_unit(code)}))
-    for f in slot["funds"]:
-        f["share"] = round(1.0 / len(slot["funds"]), 6)
+                               "unit": unit or default_unit(code), "share": unit_w}))
     return slot
 
 
 def remove_fund(h: dict | None, code: str) -> dict:
-    """从某个位置删掉一只基金；删空后该位置变成「不持有」，其余占比保持原样。"""
-    slot = _norm_slot(h)
+    """从某个位置删掉一只基金；删空后该位置变成「不持有」，其余占比保持原样。
+
+    删完不重排占比：剩下的按原比例归一（`share_of`）。剩下的是显式 0%（本来就在清仓路上）
+    就保持 0 —— 否则删掉 A 会把准备清仓的 B 顶成 100%。
+    """
+    slot = _norm_slot(h)          # 这一步已经把「没配过的」补成等权，下面一律是数字
     slot["funds"] = [f for f in slot["funds"] if f["code"] != code]
-    if slot["funds"] and sum(f["share"] for f in slot["funds"]) <= 0:
-        for f in slot["funds"]:
-            f["share"] = round(1.0 / len(slot["funds"]), 6)
     return slot
 
 
@@ -230,6 +253,7 @@ def _default_holdings() -> dict:
             "name": meta.get("name", s),
             "unit": "股",       # 场内按股，100 股/手
             "lot": 100,
+            "share": 1.0,       # 单只满仓，别落到「没配过」再被等权兜底
         })]}
     return out
 
@@ -258,6 +282,16 @@ def active(holdings: dict) -> list[str]:
     """启用的位置（开关打开且至少挂了一只基金）。内置在前、自定义在后。"""
     return [s for s in slots_of(holdings)
             if holdings.get(s, {}).get("on", True) and codes(holdings.get(s, {}))]
+
+
+def holding_slots(holdings: dict) -> list[str]:
+    """**会真正持有**的位置：在 `active()` 里，且位置内至少有一只占比 > 0。
+
+    「占比 0 = 不准备持有」（2026-11-20）：一只都不持有的位置，算目标权重时当作不存在，
+    它的权重按 `slot_weights` 的规则让给同桶/其他位置。
+    调仓仍然遍历 `active()` —— 那个位置手上可能还有份额要卖掉，不能直接把它从 `active` 里去掉。
+    """
+    return [s for s in active(holdings) if any(x > 0 for x in share_of(holdings.get(s, {})))]
 
 
 def apply_strategy_slots(holdings: dict, assets, held=()) -> tuple[dict, list[str], list[str]]:
@@ -574,7 +608,7 @@ def slot_weights(w: dict, holdings: dict) -> dict[str, float]:
 
     策略资产和我的位置大多一一对应，直接取用。对不上的两种情况：
     - 策略有、我没有位置（B-RP 的 bond_short）；
-    - 我有位置但关掉了 / 没挂基金。
+    - 我有位置但关掉了 / 没挂基金 / 一只都不持有（位置内占比全是 0）。
     这部分权重**先按比例分给同桶里还开着、且本身有目标的位置**（bond_short → credit），
     同桶一个都接不住（都关了，或都被趋势过滤清成 0）才全局归一。
 
@@ -583,10 +617,12 @@ def slot_weights(w: dict, holdings: dict) -> dict[str, float]:
     """
     if not isinstance(w, dict):
         w = dict(w)      # 调用方传进来的可能是 pandas Series
-    act = active(holdings)
+    act, live = active(holdings), holding_slots(holdings)
     if not act:
         return {}
-    raw = {s: float(w.get(s, 0) or 0) for s in act}
+    if not live:
+        return {s: 0.0 for s in act}
+    raw = {s: float(w.get(s, 0) or 0) for s in live}
     # 策略 key 是基金代码、而这只基金挂在某个内置位置上（161119 挂在收益垫）→ 权重直接给那个位置
     left = {}
     for a, v in w.items():
@@ -599,7 +635,7 @@ def slot_weights(w: dict, holdings: dict) -> dict[str, float]:
         else:
             left[a] = v
     for a, v in left.items():
-        mates = [s for s in act if SLOT_BUCKET.get(s) == SLOT_BUCKET.get(a, a) and raw[s] > 0]
+        mates = [s for s in live if SLOT_BUCKET.get(s) == SLOT_BUCKET.get(a, a) and raw[s] > 0]
         base = sum(raw[s] for s in mates)
         if base <= 0:
             continue                         # 同桶接不住 → 留给下面的全局归一
@@ -608,7 +644,8 @@ def slot_weights(w: dict, holdings: dict) -> dict[str, float]:
     total = sum(raw.values())
     if total <= 0:
         return {s: 0.0 for s in act}
-    return {s: v / total for s, v in raw.items()}
+    # 一只都不持有的位置显式给 0（含在返回值里），调用方不会 KeyError，权重也不会漏在它身上
+    return {s: float(raw.get(s, 0.0)) / total for s in act}
 
 
 def unplaced_assets(w: dict, holdings: dict) -> dict[str, str]:
@@ -681,6 +718,10 @@ def plan_invest(slots: list[dict], amount: float) -> list[dict]:
 
     首次定投（还没有持仓）时缺口正好是 ``w × amount``，退化成「按目标权重均分」。
 
+    位置内占比 0 = 不准备持有（2026-11-20 用户口径）：这只**一分钱不给**，
+    该位置的钱由同位置其余基金按比例分；整个位置一只都不持有时，这个位置
+    当作不存在，它的权重让给还能买的位置（否则这笔钱会悬空分不完）。
+
     Args:
         slots: [{"slot": 位置 key, "w": 位置目标权重(0~1),
                  "mv": 该位置当前市值, "items": [{"code", "x"(位置内占比), ...}]}]
@@ -692,22 +733,36 @@ def plan_invest(slots: list[dict], amount: float) -> list[dict]:
     amount = float(amount or 0)
     if amount <= 0 or not slots:
         return []
-    # 只有挂了基金、且净值齐全的位置才买得动；没挂基金/缺净值的位置仍计入总市值
+
+    def live_items(s: dict) -> list[dict]:
+        """这个位置真正会拿钱的基金：x>0 才算，x 缺省按等权 1.0，0/负数直接排除。"""
+        out = []
+        for it in (s.get("items") or []):
+            if not it.get("code"):
+                continue
+            x = it.get("x")
+            x = 1.0 if x is None else float(x)
+            if x > 0:
+                out.append({"code": it["code"], "x": x})
+        return out
+
+    # 只有挂了基金、且净值齐全的位置才买得动；没挂基金/缺净值/全是 0% 的位置仍计入总市值
     # （它的钱是真实存在的），但它的那份预算要让给能买的位置，否则钱会分不完。
-    buyable = [s for s in slots if s.get("items")]
+    buyable = [(s, live_items(s)) for s in slots]
+    buyable = [(s, its) for s, its in buyable if its]
     if not buyable:
         return []
-    wsum = sum(float(s.get("w") or 0) for s in buyable)
+    wsum = sum(float(s.get("w") or 0) for s, _ in buyable)
     if wsum <= 0:                       # 权重全 0（策略没给）→ 均分，避免整笔钱没处去
         wsum = float(len(buyable))
-        w_of = {s["slot"]: 1.0 / len(buyable) for s in buyable}
+        w_of = {s["slot"]: 1.0 / len(buyable) for s, _ in buyable}
     else:
-        w_of = {s["slot"]: float(s.get("w") or 0) / wsum for s in buyable}
+        w_of = {s["slot"]: float(s.get("w") or 0) / wsum for s, _ in buyable}
     base = sum(float(s.get("mv") or 0) for s in slots)
     target_total = base + amount
 
     need = {s["slot"]: max(0.0, w_of[s["slot"]] * target_total - float(s.get("mv") or 0))
-            for s in buyable}
+            for s, _ in buyable}
     tot_need = sum(need.values())
     if tot_need <= 0:                   # 全都超配（例如刚大跌后按市值算不再缺）→ 按权重摊
         alloc = {k: amount * w for k, w in w_of.items()}
@@ -718,18 +773,14 @@ def plan_invest(slots: list[dict], amount: float) -> list[dict]:
         alloc = {k: need[k] + left * w_of[k] for k in need}
 
     out = []
-    for s in buyable:
+    for s, items in buyable:
         a = float(alloc.get(s["slot"], 0.0))
         if a <= 0:
             continue
-        items = [it for it in (s.get("items") or []) if it.get("code")]
-        if not items:
-            continue
-        xs = sum(float(it.get("x") or 0) for it in items) or float(len(items))
+        xs = sum(it["x"] for it in items)          # 分子分母同一个口径，不会再翻倍
         for it in items:
-            x = float(it.get("x") or 0) or 1.0
-            out.append({"slot": s["slot"], "code": it["code"], "x": x,
-                        "amount": a * x / xs})
+            out.append({"slot": s["slot"], "code": it["code"], "x": it["x"],
+                        "amount": a * it["x"] / xs})
     return out
 
 
