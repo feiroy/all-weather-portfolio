@@ -288,6 +288,15 @@ class TestMailHtml(unittest.TestCase):
         self.assertIn("待公布", h)
         self.assertIn("1 只未出", h)
 
+    def test_shows_fund_code(self):
+        """2026-11-19 用户：「把基金的号码也显示出来」—— 名字下头挂一行小字代码。"""
+        h = html_of()
+        for code in ("513500", "000961", "511130"):
+            self.assertIn(code, h, f"明细里要能看到 {code}")
+        # 代码在名字之后、金额之前（同一行的单元格内）
+        row = h.split("标普500ETF")[1][:200]
+        self.assertIn("513500", row, "代码要挨着那只基金，不能串到别的行")
+
     def test_missing_nav_no_detail_table(self):
         h = html_of(main=_summ(asof=YDAY))
         self.assertIn("今天的净值还没出来", h)

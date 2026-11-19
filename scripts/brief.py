@@ -72,14 +72,15 @@ def _fund_rows(P) -> tuple[list[dict], int]:
         if not h.get("held"):
             continue
         name = h.get("name") or h.get("code")
+        code = h.get("code") or it.get("code") or ""
         day = float(h.get("day") or 0)
         # 只有「状态说没出 且 金额确实为 0」才算待公布。有的基金状态没置位但金额已经算出来
         # （场内实时价跨日），那时金额是计入总数的 —— 写「待公布」会让明细加总对不上总数。
         if h.get("day_state") and abs(day) < EPS:
             pending += 1
-            rows.append({"name": name, "day": None, "pct": None})
+            rows.append({"name": name, "code": code, "day": None, "pct": None})
             continue
-        rows.append({"name": name, "day": day, "pct": h.get("day_pct")})
+        rows.append({"name": name, "code": code, "day": day, "pct": h.get("day_pct")})
     rows.sort(key=lambda r: (r["day"] is None, -(r["day"] or 0)))
     return rows, pending
 
@@ -203,20 +204,25 @@ def _fund_table_html(funds: list[dict]) -> str:
            "</tr>"]
     for r in funds:
         cell = f"padding:9px 0;border-top:1px solid {HAIR};"
+        code = _esc(r.get("code") or "")
+        code_line = (f'<div style="margin-top:1px;font-size:11px;font-family:{MONO};'
+                     f'color:{MUTED};line-height:1.3;">{code}</div>') if code else ""
         if r["day"] is None:
             trs.append("<tr>"
-                       f'<td style="{cell}font-size:13px;color:{MUTED};">{_esc(r["name"])}</td>'
+                       f'<td style="{cell}"><div style="font-size:13px;color:{MUTED};line-height:1.45;">'
+                       f'{_esc(r["name"])}</div>{code_line}</td>'
                        f'<td align="right" colspan="2" style="{cell}font-size:12px;color:{MUTED};">待公布</td>'
                        "</tr>")
             continue
         c = _tone(r["day"])
         amt, pct = _esc(_money(r["day"])), _esc(_pct(r["pct"]))
         trs.append("<tr>"
-                   f'<td style="{cell}font-size:13px;color:{SUB};">{_esc(r["name"])}</td>'
+                   f'<td style="{cell}"><div style="font-size:13px;color:{SUB};line-height:1.45;">'
+                   f'{_esc(r["name"])}</div>{code_line}</td>'
                    f'<td align="right" style="{cell}font-family:{MONO};font-size:13px;color:{c};'
-                   f'white-space:nowrap;">{amt}</td>'
+                   f'white-space:nowrap;vertical-align:top;">{amt}</td>'
                    f'<td align="right" style="{cell}font-family:{MONO};font-size:12px;color:{c};'
-                   f'white-space:nowrap;">{pct}</td>'
+                   f'white-space:nowrap;vertical-align:top;">{pct}</td>'
                    "</tr>")
     return ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
             f'style="border-collapse:collapse;">{"".join(trs)}</table>')
