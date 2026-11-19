@@ -77,6 +77,14 @@ class RefreshCase(unittest.TestCase):
         self.assertIn("已补数据", msg)
         self.assertIn("11/18", msg, "过程说明里要带上原来的数据日，出问题好查")
 
+    def test_update_crash_still_returns_message(self):
+        m = _load()
+        with patch.object(m, "_asof_list", lambda now: [("我的账户", YDAY)]), \
+             patch("api.server._do_update", side_effect=RuntimeError("断网")):
+            msg = m._refresh(pd.Timestamp("2026-11-19 21:50"))
+        self.assertIn("补数据没成功", msg)
+        self.assertIn("断网", msg)
+
 
 class SendCase(unittest.TestCase):
     def _run(self, m, argv, stdout=None, returncode=0):
@@ -119,6 +127,18 @@ class SendCase(unittest.TestCase):
         with patch("api.server._do_update") as upd:
             self._run(m, ["--no-refresh"])
         upd.assert_not_called()
+
+    def test_probe_crash_still_sends(self):
+        m = _load()
+        buf = io.StringIO()
+        with patch.object(m, "_brief", lambda: _brief()), \
+             patch.object(m, "_asof_list", side_effect=RuntimeError("读不到账户")), \
+             patch.object(m, "subprocess", SimpleNamespace(
+                 run=lambda *a, **k: SimpleNamespace(returncode=0, stdout='{"ok": true}', stderr=""))), \
+             redirect_stdout(buf):
+            rc = m.main([])
+        self.assertEqual(rc, 0, "查不到数据日也得把邮件发出去（正文会自己说净值没出）")
+        self.assertIn("已发送", buf.getvalue())
 
 
 if __name__ == "__main__":

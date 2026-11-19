@@ -57,7 +57,10 @@ def _refresh(now) -> str:
     import api.server as S
 
     t0 = time.time()
-    S._do_update()
+    try:
+        S._do_update()
+    except Exception as e:  # noqa: BLE001  补数据失败不该连邮件一起吞掉
+        return f"补数据没成功（{str(e)[:100]}），按现有数据发"
     errs = [e for e in (S._UPD.get("errors") or []) if e]
     msg = f"已补数据（{int(time.time() - t0)}s，原数据日 {'、'.join(stale)}）"
     if errs:
@@ -76,7 +79,10 @@ def main(argv=None) -> int:
     brief = _brief()
     now = pd.Timestamp.now()
     if not args.no_refresh and not args.dry_run:
-        print(_refresh(now), file=sys.stderr)
+        try:
+            print(_refresh(now), file=sys.stderr)
+        except Exception as e:  # noqa: BLE001  探测数据日失败也不拦着发信
+            print(f"检查数据日失败（{str(e)[:100]}），按现有数据发", file=sys.stderr)
     md = brief.build_mail(now)
     subject = f"收益简报 {now:%m/%d}"
     if args.dry_run:
