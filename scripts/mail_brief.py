@@ -83,24 +83,27 @@ def main(argv=None) -> int:
             print(_refresh(now), file=sys.stderr)
         except Exception as e:  # noqa: BLE001  探测数据日失败也不拦着发信
             print(f"检查数据日失败（{str(e)[:100]}），按现有数据发", file=sys.stderr)
-    md = brief.build_mail(now)
+    # 优先 HTML 版（带涨跌色、卡片排版）；万一哪天回退到没有它的旧实现，仍发 Markdown
+    html_fn = getattr(brief, "build_mail_html", None)
+    body, ctype = (html_fn(now), "html") if html_fn else (brief.build_mail(now), "markdown")
     subject = f"收益简报 {now:%m/%d}"
     if args.dry_run:
-        print(md)
+        print(body)
         return 0
 
     # 正文文件必须落在 CLI 允许的目录里（项目目录或 /private/tmp）；
     # 系统默认的 /var/folders/... 会被拒（893006 目标路径超出可访问范围）
     base = Path("/private/tmp") if Path("/private/tmp").exists() else ROOT
-    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8", dir=base) as f:
-        f.write(md)
+    suffix = ".html" if ctype == "html" else ".md"
+    with tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False, encoding="utf-8", dir=base) as f:
+        f.write(body)
         path = f.name
     try:
         payload = {
             "to": {"emails": MAIL_TO},
             "subject": subject,
             "file_path": path,
-            "content_type": "markdown",
+            "content_type": ctype,
         }
         r = subprocess.run(["wecom-cli", "mail", "send", "--json",
                             json.dumps(payload, ensure_ascii=False)],

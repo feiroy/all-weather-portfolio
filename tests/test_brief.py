@@ -225,3 +225,86 @@ class TestMail(unittest.TestCase):
             md = BRIEF.build_mail(NOW)
         self.assertIn("今天的净值还没出来", md)
         self.assertNotIn("| 基金 |", md, "净值没出时不该摆一张全是旧数的表")
+
+
+def html_of(main=None, main_rows=None, accts=None, now=NOW) -> str:
+    """渲染 HTML 版（假 server，和 build() 同一套假数据）。"""
+    p_main = FakeP(main or _summ(), MAIN_ROWS if main_rows is None else main_rows)
+    p_sim = FakeP(_summ(today=-12.0, pct=-0.10, pnl=88.0, pnl_pct=0.30), SIM_ROWS)
+    fake = SimpleNamespace(
+        _portfolio=lambda aid: (p_main if aid == "main" else p_sim,
+                                {"name": _name(aid), "strategy": _stg(aid)}),
+        _strategy_name=lambda k: {"B-Con": "V3-B 保守增强", "V3c": "V3c 多元"}.get(k, k),
+    )
+    with patch.object(BRIEF, "AC", SimpleNamespace(list_accounts=lambda: ACCTS if accts is None else accts)), \
+         patch.object(BRIEF, "_server", lambda: fake):
+        return BRIEF.build_mail_html(now)
+
+
+class TestMailHtml(unittest.TestCase):
+    """HTML 版邮件（2026-11-19 用户：「美化一下邮件排版，好看一些」）。
+
+    排版本身靠人眼看，这里只钉死会在邮件客户端里翻车的几条：
+    - 日期按全站规则写 `2026/11/19`；
+    - 涨跌是**颜色**（不是箭头），且色值取自同一套 token；
+    - 一个账户一张卡，持仓不许串门；
+    - 正文里仍然不许出现运维词。
+    """
+
+    def test_date_format(self):
+        h = html_of()
+        self.assertIn("2026/11/19", h)
+        self.assertNotIn("2026-11-19", h, "日期用 2026/11/19，不要连字符")
+        self.assertNotIn("2026年11月", h)
+
+    def test_one_card_per_account(self):
+        h = html_of()
+        self.assertEqual(h.count("我的账户"), 1)
+        self.assertEqual(h.count("模拟实操"), 1)
+        # 我的账户那张卡里不该出现模拟实操的持仓
+        first_card = h.split("模拟实操")[0]
+        self.assertIn("沪深300联接", first_card)
+        self.assertNotIn("30年国债ETF", first_card)
+
+    def test_up_down_use_tokens(self):
+        h = html_of()
+        self.assertIn(f"color:{BRIEF.UP}", h, "涨要用 --up 那个红")
+        self.assertIn(f"color:{BRIEF.DOWN}", h, "跌要用 --down 那个绿")
+        self.assertEqual(BRIEF.UP, "#C52828")
+        self.assertEqual(BRIEF.DOWN, "#16703B")
+
+    def test_colors_match_style_css(self):
+        """brief.py 是这几个色值的第三处落脚点，和 style.css 漂了同一个屏就有两个红。"""
+        import re
+        css = (ROOT / "web" / "src" / "style.css").read_text(encoding="utf-8")
+        up = re.search(r"--up\s*:\s*(#[0-9A-Fa-f]{6})", css).group(1)
+        down = re.search(r"--down\s*:\s*(#[0-9A-Fa-f]{6})", css).group(1)
+        self.assertEqual(up.upper(), BRIEF.UP)
+        self.assertEqual(down.upper(), BRIEF.DOWN)
+
+    def test_pending_fund_row(self):
+        rows = [MAIN_ROWS[0], {**MAIN_ROWS[1], "day": 0.0, "day_state": "待更新"}]
+        h = html_of(main_rows=rows)
+        self.assertIn("待公布", h)
+        self.assertIn("1 只未出", h)
+
+    def test_missing_nav_no_detail_table(self):
+        h = html_of(main=_summ(asof=YDAY))
+        self.assertIn("今天的净值还没出来", h)
+        self.assertIn("11/18", h)
+        self.assertNotIn("沪深300联接", h, "净值没出时不给明细，免得拿旧数顶今天")
+
+    def test_no_ops_words(self):
+        for h in (html_of(), html_of(main=_summ(asof=YDAY))):
+            for w in ("更新", "快照", "覆盖", "自动"):
+                self.assertNotIn(w, h, f"正文里不该出现「{w}」")
+
+    def test_escapes_special_chars(self):
+        rows = [{"code": "1", "name": "A&B<债>", "held": True, "day": 1.0, "day_pct": 0.1, "day_state": ""}]
+        h = html_of(main_rows=rows)
+        self.assertIn("A&amp;B&lt;债&gt;", h)
+        self.assertNotIn("<债>", h)
+
+    def test_no_account(self):
+        h = html_of(accts=[])
+        self.assertIn("还没有账户", h)

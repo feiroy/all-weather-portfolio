@@ -37,7 +37,8 @@ def _load():
 
 
 def _brief(body="# 收益简报 · 2026年11月19日\n\n| 今日收益 | 累计收益 |\n|---|---|\n| **+1.00**（+0.01%） | **+2.00**（+0.02%） |\n"):
-    return SimpleNamespace(build_mail=lambda now: body)
+    return SimpleNamespace(build_mail=lambda now: body,
+                           build_mail_html=lambda now: f"<div>今日收益</div>{body}")
 
 
 class MailToCase(unittest.TestCase):
@@ -127,6 +128,44 @@ class SendCase(unittest.TestCase):
         with patch("api.server._do_update") as upd:
             self._run(m, ["--no-refresh"])
         upd.assert_not_called()
+
+    def test_sends_html_body(self):
+        """2026-11-19 起正文发 HTML（卡片 + 涨跌色），不再发 Markdown 表格。"""
+        import json
+        m = _load()
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen["payload"] = json.loads(cmd[-1])
+            return SimpleNamespace(returncode=0, stdout='{"ok": true}', stderr="")
+
+        with patch.object(m, "_brief", lambda: _brief()), \
+             patch.object(m, "_asof_list", lambda now: [("我的账户", TODAY)]), \
+             patch.object(m, "subprocess", SimpleNamespace(run=fake_run)), \
+             redirect_stdout(io.StringIO()):
+            self.assertEqual(m.main(["--no-refresh"]), 0)
+        self.assertEqual(seen["payload"]["content_type"], "html")
+        self.assertTrue(seen["payload"]["file_path"].endswith(".html"),
+                        "正文文件后缀要跟 content_type 对上，否则 CLI 会当 Markdown 解析")
+
+    def test_falls_back_to_markdown(self):
+        """万一 build_mail_html 不在了，仍要发出去（只是没颜色）。"""
+        import json
+        m = _load()
+        seen = {}
+        md_only = SimpleNamespace(build_mail=lambda now: "# 收益简报 · 2026年11月19日\n\n今日收益 +1.00\n")
+
+        def fake_run(cmd, **kw):
+            seen["payload"] = json.loads(cmd[-1])
+            return SimpleNamespace(returncode=0, stdout='{"ok": true}', stderr="")
+
+        with patch.object(m, "_brief", lambda: md_only), \
+             patch.object(m, "_asof_list", lambda now: [("我的账户", TODAY)]), \
+             patch.object(m, "subprocess", SimpleNamespace(run=fake_run)), \
+             redirect_stdout(io.StringIO()):
+            self.assertEqual(m.main(["--no-refresh"]), 0)
+        self.assertEqual(seen["payload"]["content_type"], "markdown")
+        self.assertTrue(seen["payload"]["file_path"].endswith(".md"))
 
     def test_probe_crash_still_sends(self):
         m = _load()

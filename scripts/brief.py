@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import html as _html
 import sys
 from pathlib import Path
 
@@ -157,6 +158,152 @@ def build_mail(now: pd.Timestamp | None = None) -> str:
     if not ids:
         return f"{head}\n\n还没有账户。"
     return "\n\n".join([head] + [_acct_block_mail(S, aid, now) for aid in ids]) + "\n"
+
+
+# ── 邮件 HTML 版 ─────────────────────────────────────────────────────────────
+# 色值照抄 web/src/style.css 的 token（--up / --down / --ink / --sub / --muted / --line），
+# 邮件和页面才是同一套观感；涨红跌绿这条也一样，别在邮件里另起一套。
+UP, DOWN, FLAT = "#C52828", "#16703B", "#6B7280"
+INK, SUB, MUTED = "#111827", "#4B5563", "#9CA3AF"
+LINE, HAIR, BRAND, BRAND_SOFT, PAGE = "#EEF0F3", "#F3F4F6", "#1E40AF", "#EEF2FF", "#F5F6F8"
+MONO = "'SF Mono',ui-monospace,Menlo,Consolas,monospace"
+SANS = "-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif"
+CARD_BOX = (f"max-width:560px;margin:0 auto;background:#fff;border:1px solid {LINE};"
+            f"border-radius:14px;border-collapse:separate;font-family:{SANS};")
+
+
+def _esc(v) -> str:
+    """基金名里可能带 & < 之类，一律转义再用。"""
+    return _html.escape("" if v is None else str(v), quote=True)
+
+
+def _tone(v) -> str:
+    """涨红跌绿，平盘灰（与 H5 的 --up / --down 是同一对色值）。"""
+    if v is None:
+        return MUTED
+    if v > EPS:
+        return UP
+    if v < -EPS:
+        return DOWN
+    return FLAT
+
+
+def _short(iso: str) -> str:
+    """2026-11-18 → 11/18，和文本版口径一致。"""
+    return iso[5:].replace("-", "/") if len(iso) >= 10 else iso
+
+
+def _fund_table_html(funds: list[dict]) -> str:
+    """明细表：名字占满左边，金额和涨跌靠右等宽对齐，手机上竖着扫得下来。"""
+    th = f"padding:0 0 6px;font-size:11px;color:{MUTED};letter-spacing:.5px;"
+    trs = ["<tr>"
+           f'<td style="{th}">基金</td>'
+           f'<td align="right" style="{th}">今日</td>'
+           f'<td align="right" width="64" style="{th}">涨跌</td>'
+           "</tr>"]
+    for r in funds:
+        cell = f"padding:9px 0;border-top:1px solid {HAIR};"
+        if r["day"] is None:
+            trs.append("<tr>"
+                       f'<td style="{cell}font-size:13px;color:{MUTED};">{_esc(r["name"])}</td>'
+                       f'<td align="right" colspan="2" style="{cell}font-size:12px;color:{MUTED};">待公布</td>'
+                       "</tr>")
+            continue
+        c = _tone(r["day"])
+        amt, pct = _esc(_money(r["day"])), _esc(_pct(r["pct"]))
+        trs.append("<tr>"
+                   f'<td style="{cell}font-size:13px;color:{SUB};">{_esc(r["name"])}</td>'
+                   f'<td align="right" style="{cell}font-family:{MONO};font-size:13px;color:{c};'
+                   f'white-space:nowrap;">{amt}</td>'
+                   f'<td align="right" style="{cell}font-family:{MONO};font-size:12px;color:{c};'
+                   f'white-space:nowrap;">{pct}</td>'
+                   "</tr>")
+    return ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+            f'style="border-collapse:collapse;">{"".join(trs)}</table>')
+
+
+def _acct_card_html(S, aid: str, now: pd.Timestamp) -> str:
+    """一个账户一张白卡：名字+策略标签 → 今日大数 → 累计 → 每只明细。"""
+    P, a = S._portfolio(aid)
+    summ = P.summary()
+    name = _esc(a.get("name") or aid)
+    stg = a.get("strategy")
+    tag = ""
+    if stg:
+        tag_name = _esc(S._strategy_name(stg))
+        tag = (f'<span style="display:inline-block;margin-left:8px;padding:0 8px;'
+               f'border-radius:999px;background:{BRAND_SOFT};color:{BRAND};font-size:11px;'
+               f'line-height:20px;vertical-align:2px;">{tag_name}</span>')
+    rows = [f'<tr><td style="padding:18px 20px 6px;font-size:15px;font-weight:600;color:{INK};">'
+            f"{name}{tag}</td></tr>"]
+
+    asof = str(summ.get("asof") or "")
+    if asof != f"{now:%Y-%m-%d}":
+        # 净值没出就直说，不摆一张全是旧数的表（同一天已被纠正两次）
+        rows.append(f'<tr><td style="padding:6px 20px 20px;font-size:13px;line-height:1.75;'
+                    f'color:{SUB};">今天的净值还没出来'
+                    f'<span style="color:{MUTED}">（最新 {_short(asof)}）</span>，21:00 后公布'
+                    f"</td></tr>")
+    else:
+        funds, pending = _fund_rows(P)
+        if summ.get("today_state") == "待更新":
+            cnt = pending or summ.get("today_pending") or 0
+            big = f'<div style="font-size:26px;line-height:1.2;font-weight:600;color:{MUTED};">待公布</div>'
+            sub = f'<div style="margin-top:4px;font-size:12px;color:{MUTED};">{cnt} 只净值未出</div>'
+        else:
+            today = float(summ.get("today") or 0)
+            c = _tone(today)
+            tail = f' <span style="color:{MUTED};">· {pending} 只未出</span>' if pending else ""
+            pct_txt = _esc(_pct(summ.get("today_pct")))
+            big = (f'<div style="font-size:30px;line-height:1.15;font-weight:600;font-family:{MONO};'
+                   f'color:{c};">{_esc(_money(today))}</div>')
+            sub = (f'<div style="margin-top:5px;font-size:12px;font-family:{MONO};color:{c};">'
+                   f"{pct_txt}{tail}</div>")
+        rows.append(f'<tr><td style="padding:6px 20px 0;">'
+                    f'<div style="font-size:11px;letter-spacing:1px;color:{MUTED};">今日收益</div>'
+                    f"{big}{sub}</td></tr>")
+
+        pnl = float(summ.get("pnl") or 0)
+        pc = _tone(pnl)
+        pnl_txt, pnl_pct_txt = _esc(_money(pnl)), _esc(_pct(summ.get("pnl_pct")))
+        rows.append(f'<tr><td style="padding:14px 20px;border-top:1px solid {LINE};">'
+                    f'<span style="font-size:12px;color:{MUTED};">累计收益</span>'
+                    f'<span style="margin-left:10px;font-size:13px;font-family:{MONO};color:{pc};">'
+                    f"{pnl_txt}</span>"
+                    f'<span style="margin-left:5px;font-size:12px;font-family:{MONO};color:{pc};">'
+                    f"（{pnl_pct_txt}）</span></td></tr>")
+
+        if funds:
+            rows.append(f'<tr><td style="padding:2px 20px 14px;">{_fund_table_html(funds)}</td></tr>')
+
+    return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+            f'style="{CARD_BOX}">{"".join(rows)}</table>')
+
+
+def build_mail_html(now: pd.Timestamp | None = None) -> str:
+    """整封邮件的 HTML 正文：浅灰底 + 每个账户一张白卡，涨跌带颜色。
+
+    只写行内样式、只用 table 排版 —— 邮件客户端会剥掉 <style>，也不认 flex/grid。
+    """
+    now = now or pd.Timestamp.now()
+    S = _server()
+    ids = [x["id"] for x in AC.list_accounts()]
+    head = ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
+            f'style="max-width:560px;margin:0 auto;font-family:{SANS};">'
+            '<tr><td style="padding:2px 0 14px 4px;">'
+            f'<div style="font-size:11px;letter-spacing:3px;color:{MUTED};">收益简报</div>'
+            f'<div style="margin-top:6px;font-size:24px;font-weight:600;font-family:{MONO};'
+            f'color:{INK};">{now:%Y/%m/%d}</div></td></tr></table>')
+    if not ids:
+        body = (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+                f'border="0" style="{CARD_BOX}"><tr><td style="padding:22px 20px;font-size:13px;'
+                f'color:{SUB};">还没有账户。</td></tr></table>')
+    else:
+        spacer = ('<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+                  'border="0" style="max-width:560px;margin:0 auto;"><tr><td style="height:12px;'
+                  'line-height:12px;font-size:0;">&nbsp;</td></tr></table>')
+        body = spacer.join(_acct_card_html(S, aid, now) for aid in ids)
+    return f'<div style="background:{PAGE};padding:26px 14px;">{head}{body}</div>'
 
 
 def build(now: pd.Timestamp | None = None) -> str:
