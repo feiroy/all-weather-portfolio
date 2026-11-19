@@ -6,15 +6,21 @@
 不另算一遍，避免两个渠道的数字打架。
 
 收件人：环境变量 `AW_MAIL_TO`，默认 QQ 邮箱（用户 2026-11-19 指定「只发 qq 邮箱」）。多个用逗号分隔。
+
+发信前会先补一次数据（`--no-refresh` 可关）：数据日不是今天时，简报只能诚实地写
+「今天的净值还没出来」，天天如此这个推送就等于没发。这里调的是和「更新数据」按钮
+同一个 `_do_update()`，不另写取数逻辑。
 """
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,13 +37,51 @@ def _brief():
     return mod
 
 
-def main() -> int:
+def _asof_list(now) -> list[tuple[str, str]]:
+    """[(账户名, 数据日)]：判断要不要先补数据，别的什么都不做。"""
+    from allweather import accounts as AC
+    import api.server as S
+
+    out = []
+    for a in AC.list_accounts():
+        P, _ = S._portfolio(a["id"])
+        out.append((a.get("name") or a["id"], str(P.summary().get("asof") or "")))
+    return out
+
+
+def _refresh(now) -> str:
+    """数据不是今天的就补一次。返回一行给人看的过程说明（进日志、不进邮件）。"""
+    stale = [f"{n} {d[5:].replace('-', '/')}" for n, d in _asof_list(now) if d != f"{now:%Y-%m-%d}"]
+    if not stale:
+        return "数据已是今天，跳过更新"
+    import api.server as S
+
+    t0 = time.time()
+    S._do_update()
+    errs = [e for e in (S._UPD.get("errors") or []) if e]
+    msg = f"已补数据（{int(time.time() - t0)}s，原数据日 {'、'.join(stale)}）"
+    if errs:
+        msg += f"，{len(errs)} 条提示：{errs[0][:80]}"
+    return msg
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="把当天收益简报发到邮箱")
+    ap.add_argument("--no-refresh", action="store_true", help="不先补数据（默认会先补一次）")
+    ap.add_argument("--dry-run", action="store_true", help="只打印正文，不发邮件、不补数据")
+    args = ap.parse_args(argv)
+
     import pandas as pd
 
     brief = _brief()
     now = pd.Timestamp.now()
+    if not args.no_refresh and not args.dry_run:
+        print(_refresh(now), file=sys.stderr)
     md = brief.build_mail(now)
     subject = f"收益简报 {now:%m/%d}"
+    if args.dry_run:
+        print(md)
+        return 0
 
     # 正文文件必须落在 CLI 允许的目录里（项目目录或 /private/tmp）；
     # 系统默认的 /var/folders/... 会被拒（893006 目标路径超出可访问范围）
