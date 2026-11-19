@@ -84,7 +84,10 @@ def test_chart_html_contains_today():
     from api import server as S
 
     P, base = _portfolio(), HG.price_series(ETF)
-    day = base.index[-1] + pd.Timedelta(days=1)
+    # 「今天」不能死写成末行+1：收盘补完数据后末行就是今天，+1 成了未来点，
+    # 图表按规矩裁掉未来点，这条用例每晚必挂。取 min(末行+1, 今天) 才是真今天。
+    today = pd.Timestamp.now().normalize()
+    day = min(base.index[-1] + pd.Timedelta(days=1), today)
     _pin_spot(P, _quote_at(day, 110.65))
 
     class _Req:
@@ -100,4 +103,8 @@ def test_chart_html_contains_today():
 
     html = resp.body.decode()
     assert f"{day:%Y/%m/%d}" in html, "图里没有今天这一点"
-    assert "110.65" in html
+    if day > base.index[-1]:
+        # CSV 还差今天时，图上最后一点必须是接上去的实时价。
+        # CSV 已经有今天（收盘后补完数据）时，按设计不重复加点，这时的价来自 CSV，
+        # 校验 110.65 没有意义 —— 那是 test_no_duplicate_when_csv_already_has_today 的事。
+        assert "110.65" in html
