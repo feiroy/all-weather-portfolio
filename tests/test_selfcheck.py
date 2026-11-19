@@ -86,3 +86,36 @@ def test_account_error_still_runs_nav_checks(monkeypatch):
     ids = {c["id"] for c in rep["checks"]}
     assert "nav.000217" in ids and "acct" in ids
     assert rep["ok"] is False
+
+
+def test_strategy_lib_staying_old_is_not_red(tmp_path, monkeypatch):
+    """策略库是手改的配置，不是每日行情：放一个月也不该判红。
+
+    2026-11-20 跨零点后它 mtime 停在 11/16、lag=4，被判红 —— 每次提交都要跳过预检，
+    页面红点也变成常驻噪音。其余四组仍按 lag 判，别把整条检查一起废掉。
+    """
+    import os
+    from datetime import date, timedelta
+
+    from allweather import dataversion as DV
+
+    def _old(p, days_ago: int):
+        p.write_text("x", encoding="utf-8")
+        ts = pd.Timestamp(date.today() - timedelta(days=days_ago)).timestamp()
+        os.utime(p, (ts, ts))
+        return p
+
+    strategies = _old(tmp_path / "strategies.json", 30)
+    stale_price = _old(tmp_path / "price_old.csv", 30)
+    fresh_price = _old(tmp_path / "price_new.csv", 0)
+
+    monkeypatch.setattr(DV, "data_files",
+                        lambda: {"行情": [stale_price], "策略库": [strategies]})
+    got = {c["id"]: c for c in SC.data_checks()}
+    assert got["data.策略库"]["level"] == SC.OK, "策略库放再久也不该红"
+    assert got["data.行情"]["level"] == SC.BAD, "行情旧了必须红，这条检查不能被放过"
+
+    monkeypatch.setattr(DV, "data_files",
+                        lambda: {"行情": [fresh_price], "策略库": [strategies]})
+    got = {c["id"]: c for c in SC.data_checks()}
+    assert got["data.行情"]["level"] == SC.OK

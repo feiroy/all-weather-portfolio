@@ -47,7 +47,10 @@ def data_checks() -> list[dict]:
             continue
         d = date.fromtimestamp(mt)
         lag = (today - d).days
-        level = OK if lag <= 1 else (WARN if lag <= 3 else BAD)
+        # 策略库是手改的配置（data/strategies.json），不是每日更新的行情：用户几个月不碰它
+        # 才是常态，按 mtime 判新鲜度没有意义 —— 一过 3 天就常驻红，把预检和页面红点拖成噪音。
+        # 有文件、能读就算正常（文件缺失在上面那句已经报 WARN 了）。
+        level = OK if name == "策略库" else (OK if lag <= 1 else (WARN if lag <= 3 else BAD))
         out.append(_c(f"data.{name}", level, f"{name}：{len(files)} 个文件，最新 {d:%Y/%m/%d}（{fn}）",
                       fix="" if level == OK else "点页面右上「更新数据」，或跑 scripts/doctor.py --fix"))
     return out
