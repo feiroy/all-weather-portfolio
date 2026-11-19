@@ -252,8 +252,17 @@ def refresh(force: bool = False, codes: list[str] | None = None) -> dict:
     return data
 
 
+def cached(code: str) -> dict:
+    """**只读缓存，绝不联网**。页面路径用它 —— 没有就返回空 dict，档案块整块不显示。
+
+    `get()` 会在缓存缺失时现抓一只（`fetch_one`，一次 HTTP），页面里直接调它等于
+    「打开详情页就联网」，正是 2026-11-19 要拆掉的东西（见 `docs/rules/data-flow.md`）。
+    """
+    return load().get(str(code).strip()) or {}
+
+
 def get(code: str) -> dict:
-    """读缓存；没有就现抓一只并写回。"""
+    """读缓存；没有就现抓一只并写回。**只在「更新数据」按钮和显式补拉里用。**"""
     c = str(code).strip()
     data = load()
     if c in data:
@@ -295,9 +304,13 @@ def sell_fee(code: str, amount: float, hold_days: int | None = None) -> float:
     return round(amt * rate, 2)
 
 
-def profile_text(code: str) -> str:
-    """基金档案一行：类型 · 成立日 · 规模 · 经理（缺的自动跳过）。"""
-    r = get(code)
+def profile_text(code: str, rec: dict | None = None) -> str:
+    """基金档案一行：类型 · 成立日 · 规模 · 经理（缺的自动跳过）。
+
+    `rec` 传了就只用它，不再走 `get()` —— 页面路径必须先拿 `cached()` 再传进来，
+    否则「档案没缓存」会变成一次现抓（联网）。
+    """
+    r = rec if rec is not None else get(code)
     bits = []
     if r.get("type"):
         bits.append(r["type"])
@@ -323,9 +336,9 @@ def size_text(size: float | None) -> str:
     return f"{size:.0f} 元"
 
 
-def describe(code: str) -> str:
-    """一行说明，给页面/日志用。"""
-    r = get(code)
+def describe(code: str, rec: dict | None = None) -> str:
+    """一行说明，给页面/日志用。传 `rec` 时只读它，不联网（同 `profile_text`）。"""
+    r = rec if rec is not None else get(code)
     if is_exchange(code):          # 不读缓存里的 exchange：老缓存是按旧前缀规则写的
         return f"场内佣金 万{COMMISSION_RATE * 1e4:.1f}（单笔最低 {COMMISSION_MIN:.0f} 元）· 无申购赎回费"
     b = r.get("buy_rate")

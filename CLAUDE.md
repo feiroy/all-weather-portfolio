@@ -13,7 +13,7 @@ This file provides guidance to Claude Code when working with code in this reposi
 |---|---|
 | 动 H5 任何图：曲线、数据点、图例、买卖点、tooltip、区间标签、控件与刻度 | `docs/rules/h5-charts.md` |
 | 显示日期 / 月份 / 年份 | `docs/rules/h5-charts.md` §日期表示方式 |
-| 碰行情 / 现价 / 净值 / 估值口径 / 折溢价（页面不许联网取价） | `docs/rules/h5-charts.md` §场内溢价 + §场内估值口径 |
+| 碰行情 / 现价 / 净值 / 估值口径 / 折溢价 / **页面取数逻辑**（页面不许联网取价） | `docs/rules/data-flow.md`（数据从哪来、唯一联网出口）+ `docs/rules/h5-charts.md` §场内溢价 + §场内估值口径 |
 | 新增功能区、排版、KPI 行、详情页定位 | `docs/rules/h5-charts.md`（后半）+ `docs/rules/h5-ui.md` |
 | 数值展示、会变长的列表、同一块界面只许一份实现、体检阈值 | `docs/rules/h5-ui.md` |
 | 页面数字不对 / 自检报红 / 怀疑数据没更新 | `docs/rules/selfcheck.md` |
@@ -27,8 +27,7 @@ This file provides guidance to Claude Code when working with code in this reposi
 
 ### 维护规则
 
-- 新规则先问一句：**每轮都必须知道吗？** 不是 → 写进 `docs/rules/` 对应文件，这里只加一行索引。
-- 单条规则超过 15 行 → 拆出去，留摘要 + 指针。
+- 新规则先问一句：**每轮都必须知道吗？** 不是 → 写进 `docs/rules/` 对应文件，这里只加一行索引；单条超过 15 行也拆出去。
 - 本文件超过 200 行 / 1 万字符就是回归，先压缩再改代码。
 - 同一个问题**第二次**出现 → 别再加文档，写成断言（`docs/rules/checks.md`）。
 

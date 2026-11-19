@@ -29,8 +29,10 @@
           <div class="g">
             <!-- 今天净值还没出时 day/day_pct 是 0（不是「涨跌为零」），照原样写「+0.00」
                  就是在撒谎 —— 直接显示「待更新」（2026-11-18 用户要求） -->
-            <div><span>今日收益</span><b class="num" :class="h.day_state ? 'pend' : tone(showDay)">{{ h.day_state || signed(showDay) }}</b></div>
-            <div><span>今日收益率</span><b class="num" :class="h.day_state ? 'pend' : tone(showDayPct)">{{ h.day_state || pct(showDayPct) }}</b></div>
+            <!-- 「今日」只有数据日就是今天时才有数：净值 21:00 后才公布，白天看到的必然是
+                 上一交易日的。绝不用昨天的数字冒充今天（2026-11-19 用户明确要求） -->
+            <div><span>今日收益</span><b class="num" :class="dayPending ? 'pend' : tone(showDay)">{{ dayPending ? '待更新' : signed(showDay) }}</b></div>
+            <div><span>今日收益率</span><b class="num" :class="dayPending ? 'pend' : tone(showDayPct)">{{ dayPending ? '待更新' : pct(showDayPct) }}</b></div>
             <div><span>持有收益</span><b class="num" :class="tone(h.hold)">{{ signed(h.hold) }}</b></div>
             <div><span>持有收益率</span><b class="num" :class="tone(h.hold_pct)">{{ pct(h.hold_pct) }}</b></div>
             <div><span>{{ h.otc ? '份额' : '股数' }}</span><b class="num">{{ qty(h.shares, h.unit) }}</b></div>
@@ -57,7 +59,7 @@
             <div v-if="frameLoading" class="frame-mask">正在加载走势…</div>
           </div>
           <div class="chart-note">
-            <b v-if="d?.nav_stale" class="stale-warn">净值只到 {{ (d.nav_last || '').replace(/-/g, '/') }}，后面的还没更新 —— 正在后台补，稍后刷新就有。</b>
+            <b v-if="d?.nav_stale" class="stale-warn">净值只到 {{ (d.nav_last || '').replace(/-/g, '/') }} —— 交易日 21:00 后陆续公布当日净值（QDII 晚一天），到点回首页点「更新数据」。</b>
             {{ note }}
           </div>
         </div>
@@ -166,6 +168,7 @@ import { get, peek } from '../api'
 import { money, signed, pct, tone, qty } from '../fmt'
 import PremiumTag from '../components/PremiumTag.vue'
 import ReturnCal from '../components/ReturnCal.vue'
+import { isToday } from '../utils/asof'
 
 const route = useRoute(), router = useRouter()
 const aid = route.params.aid, code = route.params.code
@@ -344,6 +347,9 @@ function morePeriod() {
 
 const showDay = computed(() => h.value?.day)
 const showDayPct = computed(() => h.value?.day_pct)
+// 「今日收益」能不能出数：数据日必须是今天，且这只基金当天净值不是「待更新」。
+// 2026-11-19 用户：没有跑出真正收益之前，要显示「还没有」，不能拿昨天的顶上。
+const dayPending = computed(() => !isToday(d.value?.asof) || !!h.value?.day_state)
 // 净值日（11/16）—— 「最新净值」那格底下的日期。行情时间是后端给的 quote_at，
 // 就是这份估值算价时用的那一份行情的时间，不是「现在几点」。
 const navDay = computed(() => {

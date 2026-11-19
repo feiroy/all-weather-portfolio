@@ -1,0 +1,227 @@
+"""每天推给用户的收益简报：**按账户分段**，各自报今天多少、每只多少、累计多少。
+
+用户 2026-11-19 两次下单：
+
+    workbuddy 每天给我发的消息改成当天的收益，每一个基金的收益和总收益，
+    以及累计收益都给推过来，不要说更新了数据
+    分账号展示，不要混在一块展示，并且能优化下展示吗，不好看
+
+所以这里守四件事：
+- 一个账户一段（`▍账户名 · 策略名`），段内「今日 → 累计 → 明细」，**绝不把两个账户的持仓揉在一起**；
+- 涨跌用 ▲ / ▼ / ·（纯文本没有颜色，只能靠箭头）；
+- 净值没出就说没出，不许拿昨天的数字顶今天（同一天已纠正过两次）；
+- 输出里不许出现「更新 / 快照 / 覆盖」这类运维词。
+"""
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pandas as pd
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("aw_brief", ROOT / "scripts" / "brief.py")
+BRIEF = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(BRIEF)
+
+NOW = pd.Timestamp("2026-11-19 21:50")     # 净值公布之后、播报时刻
+TODAY, YDAY = "2026-11-19", "2026-11-18"
+
+ACCTS = [{"id": "main", "name": "我的账户", "strategy": "B-Con"},
+         {"id": "sim", "name": "模拟实操", "strategy": "V3c"}]
+
+MAIN_ROWS = [
+    {"code": "513500", "name": "标普500ETF", "held": True, "day": 43.45, "day_pct": 0.30, "day_state": ""},
+    {"code": "000961", "name": "沪深300联接", "held": True, "day": 80.00, "day_pct": 0.50, "day_state": ""},
+]
+SIM_ROWS = [
+    {"code": "511130", "name": "30年国债ETF", "held": True, "day": -12.00, "day_pct": -0.10, "day_state": ""},
+]
+
+
+def _summ(asof=TODAY, today=123.45, pct=0.11, state="", pending=0, pnl=456.78, pnl_pct=0.42):
+    return {"asof": asof, "today": today, "today_pct": pct, "today_state": state,
+            "today_pending": pending, "pnl": pnl, "pnl_pct": pnl_pct}
+
+
+class FakeP:
+    def __init__(self, summ, rows):
+        self._s, self._rows = summ, rows
+
+    def summary(self):
+        return self._s
+
+    def items(self):
+        return [{"code": r["code"], "dup": r.get("dup")} for r in self._rows]
+
+    def holding(self, it):
+        return next(r for r in self._rows if r["code"] == it["code"])
+
+
+def _name(aid):
+    return next(a["name"] for a in ACCTS if a["id"] == aid)
+
+
+def _stg(aid):
+    return next(a["strategy"] for a in ACCTS if a["id"] == aid)
+
+
+def build(main=None, sim=None, main_rows=None, sim_rows=None, now=NOW, accts=None) -> str:
+    """main/sim 传 summary 覆盖；不传就用默认（两个账户都「今天已出」）。"""
+    data = {
+        "main": (main or _summ(), MAIN_ROWS if main_rows is None else main_rows),
+        "sim": (sim or _summ(today=-12.0, pct=-0.10, pnl=88.0, pnl_pct=0.30),
+                SIM_ROWS if sim_rows is None else sim_rows),
+    }
+    fake = SimpleNamespace(
+        _portfolio=lambda aid: (FakeP(*data[aid]), {"name": _name(aid), "strategy": _stg(aid)}),
+        _strategy_name=lambda k: {"B-Con": "V3-B 保守增强", "V3c": "V3c 多元"}.get(k, k),
+    )
+    with patch.object(BRIEF, "AC", SimpleNamespace(list_accounts=lambda: ACCTS if accts is None else accts)), \
+         patch.object(BRIEF, "_server", lambda: fake):
+        return BRIEF.build(now)
+
+
+def section(out: str, name: str) -> str:
+    """切出某个账户那一段（到下一个 ▍ 或结尾），用来验证「不混在一起」。"""
+    start = out.index(f"▍{name}")
+    nxt = out.find("\n\n▍", start)
+    return out[start:] if nxt < 0 else out[start:nxt]
+
+
+class TestPerAccount(unittest.TestCase):
+    def test_two_accounts_two_blocks(self):
+        out = build()
+        self.assertIn("▍我的账户 · V3-B 保守增强", out)
+        self.assertIn("▍模拟实操 · V3c 多元", out)
+        self.assertEqual(out.count("▍"), 2, "一个账户一段，不能多也不能少")
+
+    def test_holdings_never_mixed(self):
+        """核心诉求：A 账户的基金不能出现在 B 账户那段里。"""
+        out = build()
+        m, s = section(out, "我的账户"), section(out, "模拟实操")
+        self.assertIn("沪深300联接", m)
+        self.assertIn("标普500ETF", m)
+        self.assertNotIn("沪深300联接", s)
+        self.assertNotIn("标普500ETF", s)
+        self.assertIn("30年国债ETF", s)
+        self.assertNotIn("30年国债ETF", m)
+
+    def test_each_block_has_own_totals(self):
+        out = build()
+        m, s = section(out, "我的账户"), section(out, "模拟实操")
+        self.assertIn("今日 +123.45（+0.11%）", m)
+        self.assertIn("累计 +456.78（+0.42%）", m)
+        self.assertIn("今日 -12.00（-0.10%）", s)
+        self.assertIn("累计 +88.00（+0.30%）", s)
+
+    def test_single_account(self):
+        out = build(accts=[ACCTS[0]])
+        self.assertIn("▍我的账户", out)
+        self.assertNotIn("模拟实操", out)
+
+    def test_no_account(self):
+        self.assertIn("还没有账户", build(accts=[]))
+
+
+class TestPending(unittest.TestCase):
+    def test_one_account_missing_does_not_affect_other(self):
+        out = build(main=_summ(asof=YDAY))
+        m, s = section(out, "我的账户"), section(out, "模拟实操")
+        self.assertIn("今天的净值还没出来", m)
+        self.assertNotIn("今日 +", m)
+        self.assertNotIn("沪深300联接", m, "净值没出时连明细都不该给")
+        self.assertIn("今日 -12.00", s, "另一个账户不受影响")
+
+    def test_all_missing(self):
+        out = build(main=_summ(asof=YDAY), sim=_summ(asof=YDAY))
+        self.assertEqual(out.count("今天的净值还没出来"), 2)
+
+    def test_single_fund_pending(self):
+        rows = [MAIN_ROWS[0], {**MAIN_ROWS[1], "day": 0.0, "day_state": "待更新"}]
+        m = section(build(main_rows=rows), "我的账户")
+        self.assertIn("　· 沪深300联接 待公布", m)
+        self.assertIn("1 只未出", m)
+        self.assertNotIn("沪深300联接 +0.00", m)
+
+    def test_state_pending_but_amount_present_is_shown(self):
+        """状态说没出、金额却已算出来（场内实时价跨日）→ 金额计入总数，必须照样展示，
+        否则用户把明细加起来会跟「今日」对不上。"""
+        rows = [MAIN_ROWS[0], {**MAIN_ROWS[1], "day": -624.45, "day_pct": -0.31, "day_state": "待更新"}]
+        m = section(build(main_rows=rows), "我的账户")
+        self.assertIn("-624.45", m)
+        self.assertNotIn("1 只未出", m)
+
+
+class TestLayout(unittest.TestCase):
+    def test_arrows_and_flat(self):
+        rows = [MAIN_ROWS[0], MAIN_ROWS[1],
+                {"code": "000005", "name": "信用债", "held": True, "day": 0.0, "day_pct": 0.0, "day_state": ""}]
+        m = section(build(main_rows=rows), "我的账户")
+        self.assertIn("　▲ 沪深300联接 +80.00（+0.50%）", m)
+        self.assertIn("　▲ 标普500ETF +43.45（+0.30%）", m)
+        self.assertIn("　· 信用债 +0.00（+0.00%）", m)
+
+    def test_sorted_by_pnl(self):
+        m = section(build(), "我的账户")
+        self.assertLess(m.index("沪深300联接"), m.index("标普500ETF"))
+
+    def test_dup_and_not_held_skipped(self):
+        rows = MAIN_ROWS + [
+            {"code": "000961", "name": "沪深300联接", "held": True, "day": 80.0, "day_pct": 0.5,
+             "day_state": "", "dup": True},
+            {"code": "511130", "name": "30年国债ETF", "held": False, "day": 9.9, "day_pct": 0.9, "day_state": ""},
+        ]
+        m = section(build(main_rows=rows), "我的账户")
+        self.assertEqual(m.count("沪深300联接"), 1, "同一只基金挂两个位置时不能报两遍")
+        self.assertNotIn("30年国债ETF", m, "没持有的不报")
+
+
+class TestWording(unittest.TestCase):
+    def test_no_ops_words(self):
+        """用户明确「不要说更新了数据」：运维词一个都不许出现。"""
+        for out in (build(), build(main=_summ(asof=YDAY))):
+            for w in ("更新", "快照", "覆盖", "自动"):
+                self.assertNotIn(w, out, f"收益简报里不该出现「{w}」")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestMail(unittest.TestCase):
+    """邮件版（`--mail`）：同一份数据换成 Markdown 表格，账户仍然分开。"""
+
+    def test_mail_has_tables_per_account(self):
+        # build_mail 直接调 _server()，复用 build 的假 server
+        p_main, p_sim = FakeP(_summ(), MAIN_ROWS), FakeP(_summ(today=-12.0, pct=-0.10), SIM_ROWS)
+        fake = SimpleNamespace(
+            _portfolio=lambda aid: (p_main if aid == "main" else p_sim,
+                                    {"name": _name(aid), "strategy": _stg(aid)}),
+            _strategy_name=lambda k: {"B-Con": "V3-B 保守增强", "V3c": "V3c 多元"}.get(k, k),
+        )
+        with patch.object(BRIEF, "AC", SimpleNamespace(list_accounts=lambda: ACCTS)), \
+             patch.object(BRIEF, "_server", lambda: fake):
+            md = BRIEF.build_mail(NOW)
+        self.assertIn("# 收益简报 · 2026年11月19日", md)
+        self.assertIn("## 我的账户 · V3-B 保守增强", md)
+        self.assertIn("## 模拟实操 · V3c 多元", md)
+        self.assertIn("| 今日收益 | 累计收益 |", md)
+        self.assertIn("| 基金 | 今日收益 | 涨跌 |", md)
+        self.assertIn("| 沪深300联接 | +80.00 | +0.50% |", md)
+        self.assertIn("| 30年国债ETF | -12.00 | -0.10% |", md)
+
+    def test_mail_missing_nav_gives_no_table(self):
+        p = FakeP(_summ(asof=YDAY), MAIN_ROWS)
+        fake = SimpleNamespace(
+            _portfolio=lambda aid: (p, {"name": _name(aid), "strategy": _stg(aid)}),
+            _strategy_name=lambda k: k,
+        )
+        with patch.object(BRIEF, "AC", SimpleNamespace(list_accounts=lambda: ACCTS)), \
+             patch.object(BRIEF, "_server", lambda: fake):
+            md = BRIEF.build_mail(NOW)
+        self.assertIn("今天的净值还没出来", md)
+        self.assertNotIn("| 基金 |", md, "净值没出时不该摆一张全是旧数的表")

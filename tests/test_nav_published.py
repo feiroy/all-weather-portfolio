@@ -52,6 +52,26 @@ def test_nav_published_keeps_real_days():
     assert float(pub.iloc[-1]) == pytest.approx(float(P.nav(code).loc[P.raw_dates(code)[-1]]))
 
 
+@pytest.mark.parametrize("now, want", [
+    ("2026-11-19 09:41", "2026-11-18"),   # 周四盘中：只该有周三的
+    ("2026-11-19 20:59", "2026-11-18"),   # 21:00 前，当晚净值还没开始公布
+    ("2026-11-19 21:00", "2026-11-19"),   # 21:00 起算当天
+    ("2026-11-20 22:00", "2026-11-20"),   # 周五晚上：当天
+    ("2026-11-21 10:00", "2026-11-20"),   # 周六：最新只能到周五
+    ("2026-11-23 08:00", "2026-11-20"),   # 周一早上：还是上周五
+])
+def test_expected_nav_date_boundary(now, want):
+    """「什么时候能更新净值」的唯一口径（2026-11-19 用户直接问过这个问题）。
+
+    交易日 21:00 起算当天，其余时间算上一交易日。页面上的「应已公布到哪天」
+    和「再点一次更新能拿到新数据吗」都读这一个函数，别在别处再写一份时间判断。
+    """
+    from fund_lookup import expected_nav_date
+
+    import pandas as pd
+    assert f"{expected_nav_date(pd.Timestamp(now)):%Y-%m-%d}" == want
+
+
 def test_stale_grace_is_short_when_only_today_missing():
     """只落后一天（今天的净值还没出）时，宽限期是 10 分钟，不是 1 小时。
 

@@ -443,51 +443,49 @@ class NavFreshness(unittest.TestCase):
         s = pd.Series(np.linspace(1.0, 1.1, len(idx)), index=idx)
 
         class FakeFL:
+            pulled = []          # 页面路径上任何一次联网都会落在这里
+
             @staticmethod
             def expected_nav_date():
                 return pd.Timestamp("2026-11-16")
 
-            @staticmethod
-            def ensure_fresh(code):
+            @classmethod
+            def ensure_fresh(cls, code):
+                cls.pulled.append(code)
                 return True, "ok"
 
         return s, FakeFL
 
-    def test_stale_nav_is_flagged_and_kicked(self):
+    def test_stale_nav_is_flagged_without_network(self):
+        """落后要报 stale，但**绝不能顺手联网**：页面只报状态，补数据归「更新数据」按钮。"""
         s, fake = self._stub("2026-10-23")
-        kicked = []
         with patch.object(HG, "nav_series", lambda c, ensure=False: s), \
              patch.object(HG, "nav_detail_series", lambda c, detail_dir=None: None), \
-             patch.object(HG, "_fl", lambda: fake), \
-             patch.object(HG, "_kick_nav", lambda c: kicked.append(c)):
+             patch.object(HG, "_fl", lambda: fake):
             stamp, stale = HG.nav_freshness("000217")
         self.assertEqual(stamp, "2026-10-23")
         self.assertTrue(stale, "停在 10-23 的净值必须报落后，不能画一条平线了事")
-        self.assertEqual(kicked, ["000217"], "落后要在后台补一次")
+        self.assertEqual(fake.pulled, [], "页面读取路径不许联网（2026-11-19 口径）")
 
     def test_fresh_nav_is_silent(self):
         s, fake = self._stub("2026-11-16")
-        kicked = []
         with patch.object(HG, "nav_series", lambda c, ensure=False: s), \
              patch.object(HG, "nav_detail_series", lambda c, detail_dir=None: None), \
-             patch.object(HG, "_fl", lambda: fake), \
-             patch.object(HG, "_kick_nav", lambda c: kicked.append(c)):
+             patch.object(HG, "_fl", lambda: fake):
             stamp, stale = HG.nav_freshness("000217")
         self.assertEqual(stamp, "2026-11-16")
         self.assertFalse(stale)
-        self.assertEqual(kicked, [])
+        self.assertEqual(fake.pulled, [])
 
     def test_own_detail_series_never_goes_online(self):
         """场内 ETF 走项目自带的 nav_detail，不该因为「比应公布日晚」就去联网。"""
         s, fake = self._stub("2026-10-23")
-        kicked = []
         with patch.object(HG, "nav_series", lambda c, ensure=False: s), \
              patch.object(HG, "nav_detail_series", lambda c, detail_dir=None: s), \
-             patch.object(HG, "_fl", lambda: fake), \
-             patch.object(HG, "_kick_nav", lambda c: kicked.append(c)):
+             patch.object(HG, "_fl", lambda: fake):
             _, stale = HG.nav_freshness("511130")
         self.assertFalse(stale)
-        self.assertEqual(kicked, [])
+        self.assertEqual(fake.pulled, [])
 
 
 if __name__ == "__main__":

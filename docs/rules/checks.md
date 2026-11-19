@@ -109,6 +109,13 @@ def x_checks(P) -> list[dict]:
 测试再校验「CLAUDE.md 表格 = 代码」和「比对逻辑真能判红」。
 **调目标的正确顺序**：改 `targets.py` → 同步 `CLAUDE.md` 表格 → 跑 `check.sh`。只改表格会红。
 
+**「网页偷偷联网」→ `tests/test_pages_offline.py`**
+症状：用户点「更新数据」按钮更新完后，打开基金详情页仍在发网络请求（`_kick_nav` 起线程补场外净值、
+`fund_detail` 同步 `ensure_fresh` 拉任意基金），结果是「点了更新才该联网，为什么页面里还联」。
+做法：AST 扫 `api/server.py`，`ensure_fresh` 只许出现在 `_refresh_fund_nav`（更新按钮）和
+`_fund_detail`（用户点「补到最新」的 `?fresh=1`）里；再断言 `holdings.py` 里没有 `threading.Thread`。
+口径写在 `docs/rules/data-flow.md`：**页面只读，联网只在两个出口**。
+
 ## 收尾
 
 - `bash scripts/check.sh` 全绿（不是 `python scripts/check.sh`）

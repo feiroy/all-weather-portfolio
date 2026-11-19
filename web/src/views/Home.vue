@@ -22,13 +22,16 @@
                 <div class="k">总金额（元）<span class="asof">净值 {{ d.summary.asof.slice(5).replace('-', '/') }}<template v-if="d.summary.quote_at"> · 场内价 {{ d.summary.quote_at }}</template></span></div>
                 <div class="total num">{{ money(d.summary.total) }}</div>
                 <div class="grid3">
-                  <!-- 三态：全没出 → 「待更新」；出了一部分 → 照常给数 + 小字几只没更新；
-                       都出了 → 正常。today 只是「已知那几只的和」时不能当结论摆出来 -->
+                  <!-- 「今日收益」只有数据日就是今天时才有数字。场外净值 21:00 后才公布，
+                       白天 / 0 点后拿到的必然还是上一交易日的 —— 那种时候摆出来就是在冒充今天
+                       （2026-11-19 用户：「没有跑出来真正收益之前，需要展示当天收益还没有」）。
+                       三态仍保留：数据日=今天但只有部分基金出净值时，照常给数 + 小字几只未更新 -->
                   <div><div class="k">今日收益</div>
-                    <div class="v num" :class="d.summary.today_state === '待更新' ? 'pend' : toneD(d.summary.today)">
-                      {{ d.summary.today_state === '待更新' ? '待更新' : signed(d.summary.today) }}</div>
-                    <div class="s num" :class="d.summary.today_state === '待更新' ? '' : toneD(d.summary.today_pct)">
-                      <template v-if="d.summary.today_state === '待更新'">{{ d.summary.today_pending }} 只未出净值</template>
+                    <div class="v num" :class="todayPending ? 'pend' : toneD(d.summary.today)">
+                      {{ todayPending ? '待更新' : signed(d.summary.today) }}</div>
+                    <div class="s num" :class="todayPending ? '' : toneD(d.summary.today_pct)">
+                      <template v-if="!isToday(d.summary.asof)">今日净值 21:00 后公布</template>
+                      <template v-else-if="d.summary.today_state === '待更新'">{{ d.summary.today_pending }} 只未出净值</template>
                       <template v-else-if="d.summary.today_pending">{{ pct(d.summary.today_pct) }} · {{ d.summary.today_pending }} 只未更新</template>
                       <template v-else>{{ pct(d.summary.today_pct) }}</template>
                     </div>
@@ -119,6 +122,7 @@ import TabBar from '../components/TabBar.vue'
 import LineChart from '../components/LineChart.vue'
 import { tipRows } from '../utils/chartTheme'
 import { dateText } from '../utils/chartAxis'
+import { isToday } from '../utils/asof'
 import MacroSeason from '../components/MacroSeason.vue'
 import PremiumTag from '../components/PremiumTag.vue'
 import UpdateBtn from '../components/UpdateBtn.vue'
@@ -130,6 +134,12 @@ const d = ref(peek(url()) || null)
 const refreshing = ref(false)
 const last = a => a[a.length - 1]
 const toneD = v => tone(v)   // 涨红跌绿由 .hero 内的样式统一控制
+// 「今日收益」什么时候能出数：数据日就是今天，且当天净值不是「全都没出」。
+// 两者任一不满足就显示「待更新」—— 绝不把上一交易日的涨跌摆在这一格（2026-11-19 用户要求）。
+const todayPending = computed(() => {
+  const s = d.value?.summary
+  return !s || !isToday(s.asof) || s.today_state === '待更新'
+})
 // 折溢价徽标用的行情：单独异步取（接口冷启动约 1 秒，不能让首页等它）。
 // 市值 / 收益已经是市价口径（Portfolio.px_now），这里只补「这个价比净值高还是低」。
 const pq = ref({})

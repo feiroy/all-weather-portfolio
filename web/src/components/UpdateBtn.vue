@@ -1,7 +1,8 @@
 <template>
   <div class="upd">
-    <span class="asof num" v-if="asof && !compact">数据 {{ asof.slice(5).replace('-', '/') }}</span>
-    <button class="btn" :class="{ spin: running, labeled: label }" @click="start" :disabled="running" :title="running ? '正在拉取最新行情和净值' : '更新数据'">
+    <span class="asof num" v-if="asof && !compact" :title="hint">{{ asof.slice(5).replace('-', '/') }} 行情</span>
+    <button class="btn" :class="{ spin: running, labeled: label }" @click="start"
+            :disabled="running" :title="title">
       <van-icon name="replay" /><span v-if="label" class="lbl">{{ running ? '更新中' : '更新数据' }}</span>
     </button>
     <span v-if="errors.length && !running" class="err" @click="show = true">{{ errors.length }} 项失败</span>
@@ -10,17 +11,39 @@
         <h4>这几项没拉到</h4>
         <p class="sub">其他数据已更新；失败的沿用上次的数据，过一会儿再点一次更新通常就好</p>
         <div v-for="(e, i) in errors" :key="i" class="eline">{{ e }}</div>
+        <p class="sub hint">{{ hint }}<br />{{ autoTxt }}</p>
       </div>
     </van-popup>
   </div>
 </template>
 <script setup>
 // 更新数据：后台拉，图标转圈；完了停转、页面数据自动刷新；失败的折成一个小红字，点开看明细
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { showSuccessToast } from 'vant'
 import { get, post, dropAll, dataVer } from '../api'
 defineProps({ compact: Boolean, label: Boolean })
 const asof = ref(''), running = ref(false), errors = ref([]), show = ref(false)
+// 净值公布时间由后端算（`expected_nav_date`：交易日 21:00 后算当天），前端只显示，
+// 不再本地写一份「几点算今天」的规则 —— 两份规则迟早对不上。
+const navExpected = ref(''), navHint = ref(''), auto = ref({})
+const hint = computed(() => navHint.value || '交易日 21:00 后陆续公布当日净值，QDII 晚一天')
+// 自动更新（后端守护线程，每交易日 21:35）：这里只把状态说清楚，不做任何判断
+const autoTxt = computed(() => {
+  const a = auto.value
+  if (!a.at_time || a.at_time === 'off') return '自动更新已关闭'
+  const state = { ok: '成功', failed: '有失败项', running: '进行中' }[a.state] || ''
+  const last = a.at ? `上次 ${a.at.slice(5)}${state ? '（' + state + '）' : ''}` : '还没跑过'
+  // 昨晚漏跑、今天凌晨补过：必须说出来。不然「上次」还停在更早的日期，用户会以为今天没数据。
+  const cu = a.catchup_today
+    ? `；今天 ${String(a.catchup_at || '').slice(11)} 补更新${{ ok: '完成', failed: '失败', running: '中' }[a.catchup_state] || ''}`
+    : ''
+  return `每交易日 ${a.at_time} 自动更新 · ${last}${cu}`
+})
+const title = computed(() => {
+  if (running.value) return '正在拉取最新行情和净值'
+  const base = navExpected.value ? `更新数据 · 应已公布净值到 ${navExpected.value}` : '更新数据'
+  return `${base}\n${autoTxt.value}`
+})
 let timer = null
 // 前端兜底：后端看门狗是 15 分钟，这里 12 分钟先停手 —— 页面开着的时候不能无限转圈。
 // 行情接口卡住时既不返回也不报错，用户只会看到一个永远在转的图标（2026-11-11 就是这个现象）。
@@ -32,6 +55,9 @@ async function poll() {
   const was = running.value
   running.value = s.running
   if (s.asof) asof.value = s.asof
+  if (s.nav_expected) navExpected.value = s.nav_expected
+  if (s.nav_hint) navHint.value = s.nav_hint
+  if (s.auto) auto.value = s.auto
   if (s.running) {
     if (!pollStart) pollStart = Date.now()
     if (Date.now() - pollStart > MAX_WAIT) {
@@ -73,5 +99,6 @@ onBeforeUnmount(() => clearTimeout(timer))
 .pop{ padding:18px 18px 28px; }
 .pop h4{ margin:0 0 4px; font-size:16px; }
 .pop .sub{ margin:0 0 12px; font-size:12.5px; color:var(--muted); }
+.pop .hint{ margin:14px 0 0; padding-top:10px; border-top:1px solid var(--line); }
 .eline{ font-size:13px; color:var(--sub); padding:8px 0; border-top:1px solid var(--line); word-break:break-all; }
 </style>

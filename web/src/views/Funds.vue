@@ -28,8 +28,13 @@
             <a class="clr" @click="clearRecent">清空</a>
           </div>
 
-          <van-loading v-if="!d && !err" style="margin:30px 0" vertical>拉取净值…（第一次查要几秒）</van-loading>
-          <p v-else-if="err" class="empty-tip">{{ err }}</p>
+          <van-loading v-if="!d && !err" style="margin:30px 0" vertical>读本地净值…</van-loading>
+          <p v-else-if="err" class="empty-tip">
+            {{ err }}
+            <button type="button" class="fix" :disabled="busy" @click="pullFresh">
+              {{ busy ? '正在拉…' : '补到最新' }}
+            </button>
+          </p>
           <template v-else>
             <!-- ① 头卡：净值是唯一的大字 -->
             <div class="card hero">
@@ -46,8 +51,15 @@
               <div class="tags" v-if="tags.length">
                 <span v-for="t in tags" :key="t">{{ t }}</span>
               </div>
-              <!-- 只有拉取失败（用的是旧缓存）才提示，「本地已是最新」这种正常状态不占位置 -->
-              <p v-if="d.ok === false && d.msg" class="warn">{{ d.msg }}</p>
+              <!-- 净值落后才提示：页面默认只读本地缓存（不联网），要不要拉最新由用户点一下决定。
+                   2026-11-19 口径：页面打开不许偷偷联网，补数据要么走「更新数据」按钮、要么显式点这里 -->
+              <p v-if="d.stale" class="warn">
+                净值只到 <b class="num">{{ (d.nav_last || '').replace(/-/g, '/') }}</b>，后面的还没拉。
+                <button type="button" class="fix" :disabled="busy" @click="pullFresh">
+                  {{ busy ? '正在拉…' : '补到最新' }}
+                </button>
+              </p>
+              <p v-else-if="d.ok === false && d.msg" class="warn">{{ d.msg }}</p>
             </div>
 
             <!-- ② 净值走势：页面的主体 -->
@@ -136,6 +148,12 @@
             </button>
           </p>
           <p class="cmp-empty" v-if="picked.length === 1">再选 1 只就能同图对比</p>
+          <p class="cmp-empty" v-if="missing.length">
+            {{ missing.length }} 只本地还没有净值（{{ missing.join('、') }}），对比里会缺这几条。
+            <button type="button" class="cmp-add" :disabled="busyCmp" @click="fillMissing">
+              {{ busyCmp ? '正在拉…' : '一并补齐' }}
+            </button>
+          </p>
         </div>
 
         <template v-if="picked.length >= 2">
@@ -194,13 +212,15 @@ const route = useRoute(), router = useRouter()
 const aid = route.params.aid
 const modes = ['单只走势', '多只对比'], mode = ref('单只走势')
 const code = ref(route.query.code || '510300')
-const d = ref(null), err = ref('')
+const d = ref(null), err = ref(''), busy = ref(false)
 const q = ref(''), rows = ref([])
 const recent = ref(JSON.parse(localStorage.getItem('aw-recent-funds') || '[]'))
 // 只去掉括号备注，不做字符硬截；窄容器由 CSS ellipsis 处理，title 保留完整名称
 const shortName = n => (n || '').replace(/[（(][^）)]*[）)]/g, '').trim() || n
 const pctS = v => v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(2) + '%'
 
+// 默认只读本地净值缓存：**打开页面不联网**（2026-11-19 口径）。落差的处理只有两种 ——
+// 回首页点「更新数据」（合并成一次批量），或者在这里点「补到最新」（只补这一只）。
 async function loadFund(c) {
   d.value = null; err.value = ''
   try {
@@ -210,6 +230,14 @@ async function loadFund(c) {
     recent.value = [{ code: c, name: x.name }, ...rc].slice(0, 12)
     localStorage.setItem('aw-recent-funds', JSON.stringify(recent.value))
   } catch (e) { err.value = e.message }
+}
+// 显式联网：用户自己点了才拉，拉完就地换数据，不闪空白骨架屏
+async function pullFresh() {
+  busy.value = true
+  try {
+    const x = await get(`/api/market/fund/${code.value}?fresh=1`)
+    d.value = x; err.value = ''
+  } catch (e) { err.value = e.message } finally { busy.value = false }
 }
 loadFund(code.value)
 function select(r) {
@@ -340,12 +368,29 @@ watch(cq, v => {
     opts.value = r.length || !/^\d{6}$/.test(v.trim()) ? r : [{ code: v.trim(), name: `代码 ${v.trim()}`, src: '直接加' }]
   }, 300)
 })
+const missing = ref([]), busyCmp = ref(false)
 watch(picked, async v => {
   localStorage.setItem('aw-cmp', JSON.stringify(v))
+  const miss = []
+  // 只读本地缓存（不联网）。本地没有的先记下来，页面明确告诉用户「缺哪几只」，
+  // 而不是悄悄少画一条线让人以为这只基金没有历史。
   for (const p of v) if (!navs.value[p.code]) {
-    try { const x = await get(`/api/market/fund/${p.code}`); navs.value = { ...navs.value, [p.code]: x } } catch { /* 拉不到就不画 */ }
+    try { const x = await get(`/api/market/fund/${p.code}`); navs.value = { ...navs.value, [p.code]: x } }
+    catch { miss.push(p.code) }
   }
+  missing.value = miss
 }, { immediate: true, deep: true })
+// 一次性补齐缺失的那几只：每只都显式带 fresh=1，用户点了才有网络请求
+async function fillMissing() {
+  busyCmp.value = true
+  const got = { ...navs.value }
+  for (const c of missing.value) {
+    try { const x = await get(`/api/market/fund/${c}?fresh=1`); got[c] = x } catch { /* 这只确实拉不到 */ }
+  }
+  navs.value = got
+  missing.value = missing.value.filter(c => !got[c])
+  busyCmp.value = false
+}
 async function pick(r) {
   if (picked.value.length >= 4) return showFailToast('最多对比 4 只')
   if (picked.value.some(p => p.code === r.code)) return
@@ -435,6 +480,12 @@ const cmpStageRows = computed(() => picked.value.map(p => {
 .tags{ display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
 .tags span{ font-size:11.5px; color:#475569; background:#F4F6F9; border-radius:6px; padding:3px 8px; line-height:1.4; }
 .warn{ margin:10px 0 0; font-size:12px; color:#92400E; background:#FFFBEB; border-radius:8px; padding:6px 10px; }
+/* 「补到最新」是页面里唯一的联网出口：必须是用户点得到的小按钮，不能做成看起来像链接的裸文字 */
+.warn .fix{ margin-left:4px; padding:2px 9px; border:1px solid #F0C97A; border-radius:6px;
+  background:var(--card); color:#92400E; font-size:12px; line-height:1.4; }
+.warn .fix[disabled]{ opacity:.6; }
+.empty-tip .fix{ margin-left:8px; padding:3px 10px; border:1px solid var(--line); border-radius:6px;
+  background:var(--card); color:var(--brand); font-size:12px; }
 
 /* 卡片标题：只有一个词，不带副标题 */
 .st{ font-size:14px; font-weight:600; color:var(--ink); margin-bottom:10px; }

@@ -27,8 +27,6 @@
 from __future__ import annotations
 
 import json
-import threading
-import time
 from pathlib import Path
 
 import pandas as pd
@@ -390,10 +388,6 @@ def nav_series(code: str, ensure=False) -> pd.Series:
 
 
 # ---------------------------------------------------------------- 净值新鲜度
-_NAV_KICK: dict[str, float] = {}
-_NAV_KICK_GAP = 1800.0        # 同一只基金半小时内不重复联网补
-
-
 def _fl():
     """fund_lookup 只在 Streamlit/接口进程里有（streamlit_app 在 sys.path 上）。"""
     try:
@@ -404,12 +398,17 @@ def _fl():
 
 
 def nav_freshness(code: str) -> tuple[str | None, bool]:
-    """(末端净值日, 是否落后于应公布日)。落后就在后台补一次，绝不阻塞请求。
+    """(末端净值日, 是否落后于应公布日)。**只报状态，不联网、不排队补**。
 
     场外基金的净值是「拉一次存一份」的：没人拉就永远停在最后那天，而面板会把它
     ffill 到今天 —— 画出来是一条毫无波动的直线。2026-11-16 用户
     「黄金的净值怎么都没了呢」，其实是 000217 的本地缓存停在 10-23，
     10-23 的 2.9019 被一路平推到 11-16，看着像净值断了。
+
+    2026-11-19 起**不再在页面路径上补拉**：原来落后会顺手起线程调 `ensure_fresh`，
+    也就是打开基金详情页仍在偷偷联网（用户：「拉数据不是更新数据按钮做的吗」）。
+    现在补净值只归「更新数据」按钮（`api/server.py: _refresh_fund_nav`），
+    页面拿这个 bool 只做一件事 —— 告诉用户净值停在哪天、去点更新。
 
     场内 ETF 走项目自带的 data/nav_detail（由数据更新脚本维护），这里不联网。
     """
@@ -427,25 +426,7 @@ def nav_freshness(code: str) -> tuple[str | None, bool]:
         behind = last < FL.expected_nav_date()
     except Exception:  # noqa: BLE001  判断不了就当新鲜，别乱报警
         return stamp, False
-    if behind:
-        _kick_nav(code)
     return stamp, bool(behind)
-
-
-def _kick_nav(code: str) -> None:
-    now = time.time()
-    if now - _NAV_KICK.get(code, 0.0) < _NAV_KICK_GAP:
-        return
-    _NAV_KICK[code] = now
-
-    def run() -> None:
-        FL = _fl()
-        try:
-            FL.ensure_fresh(code)
-        except Exception:  # noqa: BLE001  断网/该基金没净值，下次再说
-            pass
-
-    threading.Thread(target=run, daemon=True, name="aw-nav").start()
 
 
 def nav_panel(holdings: dict, ensure=False) -> pd.DataFrame:
