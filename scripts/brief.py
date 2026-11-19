@@ -167,6 +167,7 @@ def build_mail(now: pd.Timestamp | None = None) -> str:
 UP, DOWN, FLAT = "#C52828", "#16703B", "#6B7280"
 INK, SUB, MUTED = "#111827", "#4B5563", "#9CA3AF"
 LINE, HAIR, BRAND, BRAND_SOFT, PAGE = "#EEF0F3", "#F3F4F6", "#1E40AF", "#EEF2FF", "#F5F6F8"
+FOOT = "#FAFAFB"          # 卡片底部「累计收益」小结条的底色，比白底低半档
 MONO = "'SF Mono',ui-monospace,Menlo,Consolas,monospace"
 SANS = "-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans SC','Microsoft YaHei',sans-serif"
 CARD_BOX = (f"max-width:560px;margin:0 auto;background:#fff;border:1px solid {LINE};"
@@ -269,18 +270,21 @@ def _acct_card_html(S, aid: str, now: pd.Timestamp) -> str:
                     f'<div style="font-size:11px;letter-spacing:1px;color:{MUTED};">今日收益</div>'
                     f"{big}{sub}</td></tr>")
 
+        # 明细紧跟今日，累计落到底部做小结 —— 顺序是「今日 → 每只 → 累计」，
+        # 累计是背景信息，不该横在头条和明细中间抢位（2026-11-19 重排）。
+        if funds:
+            rows.append(f'<tr><td style="padding:14px 20px 12px;">{_fund_table_html(funds)}</td></tr>')
+
         pnl = float(summ.get("pnl") or 0)
         pc = _tone(pnl)
         pnl_txt, pnl_pct_txt = _esc(_money(pnl)), _esc(_pct(summ.get("pnl_pct")))
-        rows.append(f'<tr><td style="padding:14px 20px;border-top:1px solid {LINE};">'
+        rows.append(f'<tr><td style="padding:12px 20px;border-top:1px solid {LINE};'
+                    f'background:{FOOT};border-radius:0 0 13px 13px;">'
                     f'<span style="font-size:12px;color:{MUTED};">累计收益</span>'
-                    f'<span style="margin-left:10px;font-size:13px;font-family:{MONO};color:{pc};">'
-                    f"{pnl_txt}</span>"
+                    f'<span style="margin-left:10px;font-size:14px;font-family:{MONO};font-weight:600;'
+                    f'color:{pc};">{pnl_txt}</span>'
                     f'<span style="margin-left:5px;font-size:12px;font-family:{MONO};color:{pc};">'
                     f"（{pnl_pct_txt}）</span></td></tr>")
-
-        if funds:
-            rows.append(f'<tr><td style="padding:2px 20px 14px;">{_fund_table_html(funds)}</td></tr>')
 
     return (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" '
             f'style="{CARD_BOX}">{"".join(rows)}</table>')

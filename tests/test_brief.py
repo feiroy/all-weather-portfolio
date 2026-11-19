@@ -297,6 +297,17 @@ class TestMailHtml(unittest.TestCase):
         row = h.split("标普500ETF")[1][:200]
         self.assertIn("513500", row, "代码要挨着那只基金，不能串到别的行")
 
+    def test_cumulative_is_footer_after_details(self):
+        """2026-11-19 重排：顺序固定「今日 → 每只 → 累计」，累计落在明细之后做小结。
+
+        原来累计横在头条和明细中间，等于让背景信息抢了今日的位置。
+        """
+        h = html_of()
+        first_card = h.split("模拟实操")[0]
+        self.assertLess(first_card.index("今日收益"), first_card.index("沪深300联接"))
+        self.assertLess(first_card.index("沪深300联接"), first_card.index("累计收益"),
+                        "累计要排在明细后面")
+
     def test_missing_nav_no_detail_table(self):
         h = html_of(main=_summ(asof=YDAY))
         self.assertIn("今天的净值还没出来", h)
