@@ -80,6 +80,10 @@ def compute(
     # ---- 估值 ----
     for s, h in holdings.items():
         for f in _slot_funds(h):
+            # 叉掉 / 占比 0 的那只是「不再持有、等调仓卖出」，不该再收到「加仓/减仓」的估值建议
+            sh = f.get("share")
+            if f.get("closed") or (sh is not None and float(sh or 0) <= 0):
+                continue
             code = f.get("code", "")
             v = val_by_code.get(code)
             if not v:

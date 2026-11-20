@@ -53,7 +53,7 @@ SLOT_LABEL = {
 BUCKET_LABEL = SLOT_LABEL
 
 # 单只基金的可配置字段（位置 dict 里 funds 的元素）
-_FUND_KEYS = ("code", "name", "unit", "lot", "min_amount", "share")
+_FUND_KEYS = ("code", "name", "unit", "lot", "min_amount", "share", "closed")
 
 
 def _fund(f: dict) -> dict:
@@ -61,6 +61,8 @@ def _fund(f: dict) -> dict:
 
     ``share`` 区分「没配过」和「配成 0」：没配过留 ``None``（后面按等权兜底），
     显式写 0 就是 0 —— 0 的语义见 `_norm_slot`。
+    ``closed`` 只是页面用来把「不持有」的几只折进折叠区的标记，**语义完全等于 share=0**
+    （叉掉 = 设 0，见 `remove_fund`）；引擎不看它，只看 share。
     """
     code = str(f.get("code") or "").strip()
     unit = str(f.get("unit") or "股")
@@ -72,6 +74,7 @@ def _fund(f: dict) -> dict:
         "lot": int(f.get("lot") or (100 if unit == "股" else 1)),
         "min_amount": float(f.get("min_amount") or 1.0),
         "share": None if sh is None else float(sh),
+        "closed": bool(f.get("closed")),
     }
 
 
@@ -216,15 +219,17 @@ def fund_meta(holdings: dict, code: str) -> tuple[str | None, dict]:
 
 
 def add_fund(h: dict | None, code: str, name: str = "", unit: str | None = None) -> dict:
-    """往某个位置加一只基金（已存在则原样返回）；新基金拿一份「等权」的钱。
+    """往某个位置加一只基金；新基金拿一份「平均占比」的钱。
 
     unit 为空时按代码猜（场外份额 / 场内股），猜错了在「我的持仓」表里改。
     已有基金**按原比例保留**，新基金补一份平均占比 —— 不能像原来那样把大家全设成等权，
     否则位置里被设成 0%（准备清仓）的那只会被顺手复活。
+    已经在「不持有」里的那只再点一次「加一只」，等于把它恢复（走 `restore_fund`）。
     """
     slot = _norm_slot(h)
-    if any(f["code"] == code for f in slot["funds"]):
-        return slot
+    for f in slot["funds"]:
+        if f["code"] == code:
+            return restore_fund(slot, code) if f["closed"] or not f["share"] else slot
     pos = [float(f["share"] or 0.0) for f in slot["funds"]]
     unit_w = (sum(pos) / len([p for p in pos if p > 0])) if any(p > 0 for p in pos) else 1.0
     slot["funds"].append(_fund({"code": code, "name": name or code,
@@ -233,12 +238,45 @@ def add_fund(h: dict | None, code: str, name: str = "", unit: str | None = None)
 
 
 def remove_fund(h: dict | None, code: str) -> dict:
-    """从某个位置删掉一只基金；删空后该位置变成「不持有」，其余占比保持原样。
+    """叉掉一只基金 = 占比设 0（用户 2026-11-20：「叉和 0 必须是一个意思，都表示不再持有、并且要卖出」）。
 
-    删完不重排占比：剩下的按原比例归一（`share_of`）。剩下的是显式 0%（本来就在清仓路上）
-    就保持 0 —— 否则删掉 A 会把准备清仓的 B 顶成 100%。
+    所以这里**不真删记录**：真删掉，引擎就查不到这只了，现有份额会变成「配置外持仓」，
+    既不卖也不再管 —— 和「占比 0」给出的建议正好相反。
+    现在只把 share 置 0、打上 ``closed`` 标记（仅用于页面折叠显示），
+    调仓照旧无条件卖光、新钱一分不给，两条路径完全同一套逻辑。
+
+    要彻底抹掉记录（手滑加错了代码、从没持有过）用 `purge_fund`。
     """
-    slot = _norm_slot(h)          # 这一步已经把「没配过的」补成等权，下面一律是数字
+    slot = _norm_slot(h)
+    for f in slot["funds"]:
+        if f["code"] == code:
+            f["share"], f["closed"] = 0.0, True
+    return slot
+
+
+def restore_fund(h: dict | None, code: str) -> dict:
+    """把「不持有」的那只恢复回来：去掉 closed，占比给一份「位置内现有正占比的平均值」。
+
+    恢复出来的占比不能是 0（那还是清仓），也不能把其余几只挤成 0；
+    位置里一只正占比都没有时按等权。
+    """
+    slot = _norm_slot(h)
+    live = [f for f in slot["funds"] if not f["closed"]]
+    pos = [f["share"] for f in live if f["share"] and f["share"] > 0]
+    unit_w = (sum(pos) / len(pos)) if pos else round(1.0 / max(1, len(live) + 1), 6)
+    for f in slot["funds"]:
+        if f["code"] == code:
+            f["closed"], f["share"] = False, round(float(unit_w), 6)
+    return slot
+
+
+def purge_fund(h: dict | None, code: str) -> dict:
+    """彻底删掉这只基金的记录（加错了才用）。
+
+    删了以后引擎就不知道你还有它 —— 手上如果真有份额，会变成「配置外持仓」，
+    既不会自动卖也不会再买。想清仓请用叉掉（= 占比 0）。
+    """
+    slot = _norm_slot(h)
     slot["funds"] = [f for f in slot["funds"] if f["code"] != code]
     return slot
 

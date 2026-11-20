@@ -70,9 +70,80 @@ def test_add_fund_keeps_existing_ratios_and_does_not_revive_zero():
 
 
 def test_remove_fund_does_not_promote_zero():
+    """叉掉 A 不会把本来就在清仓路上的 B 顶成 100%。"""
     h = HG._norm_slot({"on": True, "funds": [{"code": "A", "share": 1.0}, {"code": "B", "share": 0.0}]})
     h = HG.remove_fund(h, "A")
+    assert HG.codes(h) == ["A", "B"]              # 记录留着，引擎才卖得掉
+    assert HG.share_of(h) == [0.0, 0.0]
+
+
+# ---------------------------------------------------------------- 叉掉 = 占比 0
+def test_remove_is_exactly_zero_share():
+    """用户 2026-11-20：叉和 0 必须是一个意思 —— 不再持有，并且要卖出。"""
+    h = HG._norm_slot({"on": True, "funds": [{"code": "A", "share": 1.0}, {"code": "B", "share": 0.0}]})
+    gone = HG.remove_fund(h, "A")
+    assert gone["funds"][0]["closed"] is True
+    # 叉掉 A 的结果，和「把 A 的占比手填成 0」必须完全一样
+    as_zero = HG._norm_slot({"on": True, "funds": [{"code": "A", "share": 0.0},
+                                                   {"code": "B", "share": 0.0}]})
+    assert HG.share_of(gone) == HG.share_of(as_zero) == [0.0, 0.0]
+    assert HG.holding_slots({"credit": gone}) == []        # 算权重时当作不存在
+    assert HG.active({"credit": gone}) == ["credit"]       # 调仓仍要遍历，把份额卖掉
+
+
+def test_remove_last_fund_makes_slot_hold_nothing_but_still_sellable():
+    h = HG._norm_slot({"on": True, "funds": [{"code": "A", "share": 1.0}]})
+    h = HG.remove_fund(h, "A")
+    assert HG.codes(h) == ["A"]                            # 不删记录
     assert HG.share_of(h) == [0.0]
+    assert HG.holding_slots({"ene": h}) == []
+    assert HG.slot_of("A", {"ene": h}) == "ene"            # 还认得它属于哪个位置（要卖）
+
+
+def test_remove_then_plan_sells_everything():
+    """叉掉之后调仓就是卖出全部 —— 原来叉掉 = 记录没了 = 不卖，和 0% 相反。"""
+    funds = [_f("161119", True, 1.0), _f("511130", False, 0.0)]
+    p0 = _portfolio(funds)
+    shares = next(r["shares"] for r in p0.plan["rows"] if r["code"] == "511130")
+    h = HG.remove_fund(HG._norm_slot({"on": True, "funds": funds}), "511130")
+    p = Portfolio(_acct({"credit": h["funds"]}, TRADE), W)
+    row = next(r for r in p.plan["rows"] if r["code"] == "511130")
+    assert row["side"] == "卖出" and row["liq"] is True
+    assert row["qty"] == pytest.approx(shares)
+
+
+def test_removed_fund_gets_no_new_money():
+    h = HG.remove_fund(HG._norm_slot({"on": True, "funds": [
+        _f("161119", True, 1.0), _f("511130", False, 0.0)]}), "511130")
+    assert [round(x, 4) for x in HG.share_of(h)] == [1.0, 0.0]
+    out = HG.plan_invest([{"slot": "credit", "w": 1.0, "mv": 0.0,
+                           "items": [{"code": f["code"], "x": x}
+                                     for f, x in zip(h["funds"], HG.share_of(h))]}], 10000)
+    assert [o["code"] for o in out] == ["161119"]
+
+
+def test_restore_fund_gets_a_positive_share_back():
+    h = {"on": True, "funds": [{"code": "A", "share": .5}, {"code": "B", "share": .5}]}
+    h = HG.remove_fund(h, "B")
+    assert HG.share_of(h) == [1.0, 0.0]
+    h = HG.restore_fund(h, "B")
+    assert h["funds"][1]["closed"] is False
+    assert [round(x, 3) for x in HG.share_of(h)] == [0.5, 0.5]      # 回到可持有的占比
+
+
+def test_add_fund_revives_removed_one():
+    h = {"on": True, "funds": [{"code": "A", "share": .5}, {"code": "B", "share": .5}]}
+    h = HG.remove_fund(h, "B")
+    h2 = HG.add_fund(h, "B")                                        # 再点一次「加一只」
+    assert h2["funds"][1]["closed"] is False and HG.share_of(h2)[1] > 0
+    assert len(h2["funds"]) == 2                                    # 不会变成重复的两行
+
+
+def test_purge_fund_really_drops_the_record():
+    h = {"on": True, "funds": [{"code": "999999", "share": 0.0}]}
+    h = HG.purge_fund(h, "999999")
+    assert HG.funds(h) == [] and HG.codes(h) == []
+    assert HG.active({"ene": h}) == []                              # 位置也不再遍历它
 
 
 def test_holding_slots_skips_all_zero_position():

@@ -136,8 +136,15 @@ class MultiFundPerSlot(unittest.TestCase):
         self.assertEqual([round(x, 3) for x in HG.share_of(h)], [0.5, 0.5])
 
     def test_remove_last_fund_makes_slot_inactive(self):
+        """叉掉最后一只 = 这个位置不再持有（记录留着，调仓时好把份额卖光）。"""
         h = make_holdings()
         h["ene"] = HG.remove_fund(h["ene"], "159981")
+        self.assertEqual(HG.codes(h["ene"]), ["159981"])
+        self.assertEqual(HG.share_of(h["ene"]), [0.0])
+        self.assertNotIn("ene", HG.holding_slots(h))          # 算权重时当作不存在
+        self.assertIn("ene", HG.active(h))                    # 但仍要遍历，把份额卖掉
+        self.assertEqual(HG.slot_of("159981", h), "ene")
+        h["ene"] = HG.purge_fund(h["ene"], "159981")          # 彻底删掉（加错代码才用）
         self.assertEqual(HG.funds(h["ene"]), [])
         self.assertNotIn("ene", HG.active(h))
         self.assertIsNone(HG.slot_of("159981", h))
@@ -145,8 +152,8 @@ class MultiFundPerSlot(unittest.TestCase):
     def test_remove_one_keeps_other_shares(self):
         h = {"on": True, "funds": [_fund("110020", share=0.6), _fund("000961", share=0.4)]}
         h = HG.remove_fund(h, "000961")
-        self.assertEqual(HG.codes(h), ["110020"])
-        self.assertEqual([round(x, 3) for x in HG.share_of(h)], [1.0])
+        self.assertEqual(HG.codes(h), ["110020", "000961"])   # 叉掉 = 设 0，不删记录
+        self.assertEqual([round(x, 3) for x in HG.share_of(h)], [1.0, 0.0])
 
     def test_all_codes_and_fund_meta(self):
         h = make_holdings()

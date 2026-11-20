@@ -50,19 +50,32 @@
             <div class="s1"><b>{{ s.label }}</b>
               <van-switch :model-value="s.on" size="20px" @update:model-value="v => op(s, { op: 'toggle', on: v })" /></div>
             <template v-if="s.on">
-              <div v-for="f in s.funds" :key="f.code" class="fr">
+              <div v-for="f in liveF(s)" :key="f.code" class="fr">
                 <div class="fn"><div>{{ f.name }}</div>
                   <small>{{ f.code }}</small>
                   <!-- 场内才有溢价：现价单独一行，徽标不跟代码挤在一起被省略号吃掉 -->
                   <small v-if="f.unit === '股' && pq[f.code]?.ok" class="qx">
                     现价 {{ pq[f.code].price }} <PremiumTag :q="pq[f.code]" />
-                  </small>
-                  <!-- 占比 0 = 不准备持有：调仓会卖出全部，新钱一分不给，别让人以为只是「少买点」 -->
-                  <small v-if="s.funds.length > 1 && !f.share" class="zero">占比 0 · 不持有，调仓卖出全部</small></div>
+                  </small></div>
                 <span class="seg2 u"><button :class="{ on: f.unit === '股' }" @click="op(s, { op: 'unit', code: f.code, unit: '股' })">场内</button>
                   <button :class="{ on: f.unit !== '股' }" @click="op(s, { op: 'unit', code: f.code, unit: '份额' })">场外</button></span>
-                <input v-if="s.funds.length > 1" class="sh num" type="number" :value="Math.round(f.share * 100)" @change="e => setShare(s, f, e.target.value)" /><span v-if="s.funds.length > 1" class="pc">%</span>
+                <input v-if="liveF(s).length > 1" class="sh num" type="number" :value="Math.round(f.share * 100)" @change="e => setShare(s, f, e.target.value)" /><span v-if="liveF(s).length > 1" class="pc">%</span>
                 <van-icon name="cross" class="rm" @click="remove(s, f)" />
+              </div>
+              <!-- 叉掉和占比 0 是同一件事：都是「不再持有、要卖出」。所以两种入口落进同一个区，
+                   记录留着、只把占比当 0 —— 引擎才看得到「目标 0、手上有份额 → 卖光」。 -->
+              <div v-if="goneF(s).length" class="gone">
+                <a class="gt" @click="goneOpen[s.slot] = !goneOpen[s.slot]">
+                  <van-icon :name="goneOpen[s.slot] ? 'arrow-up' : 'arrow-down'" />
+                  不持有 {{ goneF(s).length }} 只 · 调仓卖出全部，新钱也不买
+                </a>
+                <template v-if="goneOpen[s.slot]">
+                  <div v-for="f in goneF(s)" :key="f.code" class="fr gr">
+                    <div class="fn"><div>{{ f.name }}</div><small>{{ f.code }} · 占比 0</small></div>
+                    <a class="rs" @click="restoreOne(s, f)">恢复持有</a>
+                    <van-icon name="delete-o" class="rm" @click="purge(s, f)" />
+                  </div>
+                </template>
               </div>
               <div class="s3">
                 <a @click="openAdd(s)"><van-icon name="plus" /> 加一只</a>
@@ -72,7 +85,7 @@
             <p v-else class="offt">关掉的位置不买；它的目标权重按同桶分给别的位置</p>
           </div>
         </div>
-        <p class="empty-tip">一个位置挂多只时按占比分钱（会自动归一）；占比 0 = 不准备持有（调仓卖出全部、新钱不买）；场内按股一手 100 股，场外按金额申购</p>
+        <p class="empty-tip">叉掉 = 占比填 0 = <b>不再持有</b>：调仓卖掉全部份额，新钱也不再买，随时能点「恢复持有」改回来。位置开关才是「先不卖、只停买」。一个位置挂多只时按占比分钱；场内按股一手 100 股，场外按金额申购。</p>
       </div>
     </div>
     <van-popup v-model:show="addShow" position="bottom" round closeable :style="{ height: '70vh' }">
@@ -131,16 +144,43 @@ async function loadPrem() {
 }
 const load = async (fresh = false) => { d.value = await get(url, { fresh }); loadPrem() }
 load(); watch(dataVer, () => load(true))
+// 叉掉和占比 0 是一个意思（都不再持有、都要卖出），所以列表里按「还持有的 / 不持有的」分两组：
+// 不持有的那几只折进折叠区，可以一键恢复，也可以彻底删掉记录（只有加错代码时才需要）。
+const isGone = f => !!f.closed || !(f.share > 0)
+const liveF = s => (s.funds || []).filter(f => !isGone(f))
+const goneF = s => (s.funds || []).filter(isGone)
+const goneOpen = ref({})
 async function op(s, body) {
   try { await post(`/api/acct/${aid}/holdings`, { slot: s.slot, ...body }); await load(true) } catch (e) { showFailToast(e.message) }
 }
 function setShare(s, f, v) {
-  const shares = Object.fromEntries(s.funds.map(x => [x.code, x.code === f.code ? Math.max(0, +v || 0) : Math.round(x.share * 100)]))
+  const shares = Object.fromEntries(liveF(s).map(x => [x.code, x.code === f.code ? Math.max(0, +v || 0) : Math.round(x.share * 100)]))
   op(s, { op: 'shares', shares })
 }
 async function remove(s, f) {
-  try { await showConfirmDialog({ title: `从「${s.label}」拿掉？`, message: `${f.name}（${f.code}）\n已有的持仓和记录不受影响，只是之后调仓不再算它` }) } catch { return }
+  try {
+    await showConfirmDialog({
+      title: `不再持有「${f.name}」？`,
+      message: `${f.code}\n下次调仓会把它的份额全部卖出，之后的新钱也不再买。\n想改回来，在下面「不持有」里点恢复即可。`,
+      confirmButtonText: '不持有了',
+    })
+  } catch { return }
+  goneOpen.value[s.slot] = true        // 叉掉后立刻展开，让人看到它去了哪、能一键恢复
   op(s, { op: 'remove', code: f.code })
+}
+async function restoreOne(s, f) {
+  await op(s, { op: 'restore', code: f.code })
+  showSuccessToast(`已恢复 ${f.name}`)
+}
+async function purge(s, f) {
+  try {
+    await showConfirmDialog({
+      title: `彻底删掉 ${f.code}？`,
+      message: '只在「代码加错了」时才需要。删掉以后这只就不在配置里了，手上真有份额也不会被自动卖出，会变成配置外持仓。\n想清仓请用叉号（设为不持有）。',
+      confirmButtonText: '删掉记录',
+    })
+  } catch { return }
+  op(s, { op: 'purge', code: f.code })
 }
 async function reset(s) {
   try { await showConfirmDialog({ title: `「${s.label}」恢复默认？`, message: '换回项目默认的那一只 ETF' }) } catch { return }
@@ -190,7 +230,12 @@ async function add(r) {
 .fn{ flex:1; min-width:0; font-size:13.5px; } .fn div{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .fn small{ display:block; font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 /* 现价 + 溢价徽标：单独一行，flex 排，徽标不被截断 */
 .fn .qx{ display:flex; align-items:center; gap:5px; margin-top:2px; }
-.fn .zero{ color:var(--danger); margin-top:2px; }
+/* 不持有区：折起来，不占地方；行是灰的，右边给「恢复持有」和「彻底删除」 */
+.gone{ margin-top:8px; padding-top:8px; border-top:1px dashed var(--line); }
+.gone .gt{ display:flex; align-items:center; gap:4px; font-size:12.5px; color:var(--muted); cursor:pointer; }
+.gone .gr{ opacity:.8; }
+.gone .gr .fn div{ color:var(--muted); }
+.gone .rs{ font-size:12.5px; color:var(--brand); cursor:pointer; white-space:nowrap; padding:4px; }
 .u button{ padding:3px 8px; font-size:11.5px; }
 .sh{ width:40px; border:1px solid var(--line); border-radius:6px; padding:3px 4px; text-align:right; font-size:13px; }
 .pc{ font-size:12px; color:var(--muted); margin-left:-4px; }

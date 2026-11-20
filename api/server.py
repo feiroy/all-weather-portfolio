@@ -915,7 +915,9 @@ async def weights(request, aid, P, a):
         h = P.holdings.get(s, {})
         slots.append({"slot": s, "label": HG.slot_label(P.holdings, s), "on": bool(h.get("on", True)),
                       "funds": [{"code": f["code"], "name": f.get("name") or FL.fund_name(f["code"]) or f["code"],
-                                 "unit": f.get("unit"), "share": _r(f.get("share") or 0, 4)} for f in HG.funds(h)]})
+                                 "unit": f.get("unit"), "share": _r(f.get("share") or 0, 4),
+                                 # closed 只是「折进不持有区」的显示标记，语义等于 share=0
+                                 "closed": bool(f.get("closed"))} for f in HG.funds(h)]})
     return J({"account": _acct_info(aid, a), "strategies": [{"key": k, "name": STRAT_NAME[k]} for k in KEYS],
               "rows": rows, "slots": slots,
               # 当前策略的目标权重是拿哪些基金算的：used = 已按我的基金算，skipped = 仍用项目默认
@@ -988,7 +990,14 @@ async def edit_holdings(request, aid, P, a):
             return J({"error": "基金代码要 6 位数字"}, 400)
         slot = HG.add_fund(slot, code, FL.fund_name(code) or code)
     elif op == "remove":
+        # 叉掉 = 占比设 0（2026-11-20 用户定：叉和 0 一个意思，不再持有且要卖出）。
+        # 记录保留，引擎才看得到「这只目标是 0、手上还有份额 → 卖光」。
         slot = HG.remove_fund(slot, code)
+    elif op == "restore":
+        slot = HG.restore_fund(slot, code)
+    elif op == "purge":
+        # 真删记录：只用于「代码加错了」。删了以后真持有的份额会变配置外持仓，不会被卖。
+        slot = HG.purge_fund(slot, code)
     elif op == "unit":
         for f in slot["funds"]:
             if f["code"] == code:
@@ -997,10 +1006,13 @@ async def edit_holdings(request, aid, P, a):
     elif op == "shares":
         # 占比按「填的数字 / 合计」归一；全部填 0 = 这个位置一只都不准备持有（调仓会清仓），
         # 不能回退成等权 —— 那样用户填的 0 会被偷偷改成「大家平分」。
+        # 填了正数的，顺手把「不持有」标记去掉：改回正占比就等于恢复持有。
         vals = {str(k): max(0.0, float(v or 0)) for k, v in (b.get("shares") or {}).items()}
         tot = sum(vals.values())
         for f in slot["funds"]:
             f["share"] = round(vals.get(f["code"], 0) / tot, 6) if tot > 0 else 0.0
+            if f["share"] > 0:
+                f["closed"] = False
     elif op == "reset":                      # 只恢复这一个位置
         slot = HG._default_holdings()[s]
     else:
