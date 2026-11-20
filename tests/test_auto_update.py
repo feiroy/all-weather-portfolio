@@ -91,7 +91,9 @@ def test_auto_tick_actually_runs_update(fresh_log, monkeypatch):
     ran = []
     monkeypatch.setattr(S, "_do_update", lambda: (ran.append(1), S._UPD.update(errors=[], running=False)))
     S._UPD["running"] = False
-    S._auto_tick()
+    # 必须注入工作日：`_auto_tick()` 不传时间就是「现在」，周末跑这个用例会因为
+    # 「周六日没有新净值」直接返回，跟被测逻辑无关（2026-11-21 周六踩到）
+    S._auto_tick(pd.Timestamp("2026-11-19 21:40"))
     assert ran == [1], "过点且没人占用时必须真的跑一次"
     rec = __import__("json").loads(path.read_text(encoding="utf-8"))
     assert rec["state"] == "ok" and rec["last"], f"状态要落盘（实际：{rec}）"
@@ -103,7 +105,7 @@ def test_auto_tick_records_failure(fresh_log, monkeypatch):
     monkeypatch.setattr(S, "AUTO_AT", "00:00")
     monkeypatch.setattr(S, "_do_update", lambda: S._UPD.update(errors=["513500 净值没更新上"], running=False))
     S._UPD["running"] = False
-    S._auto_tick()
+    S._auto_tick(pd.Timestamp("2026-11-19 21:40"))   # 同上：不传时间周末必红
     rec = __import__("json").loads(path.read_text(encoding="utf-8"))
     assert rec["state"] == "failed" and "513500" in rec["errors"][0]
 
