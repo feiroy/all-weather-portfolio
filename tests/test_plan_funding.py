@@ -55,11 +55,17 @@ def test_no_buy_orders_when_nothing_to_fund_them(aid):
 
 @pytest.mark.parametrize("aid", AIDS)
 def test_rows_note_explains_missing_money(aid):
-    """被砍掉的买入行要写明原因，不能默默把 side 清空让用户以为不用买。"""
+    """被砍掉/被削减的买入行要写明原因，不能默默把 side 清空让用户以为不用买。
+
+    实现有两种文案（portfolio.py:554/557）：完全买不起「这轮没钱买」（side 清空、qty 0），
+    部分买得起「钱只够买这么多」（保留 side=买入、qty 削减）。有缺口时至少要出现一种。
+    """
     p = _portfolio(aid).plan
-    dropped = [it for it in p["rows"] if not it["side"] and "没钱买" in (it.get("note") or "")]
+    notes = [(it.get("note") or "") for it in p["rows"]]
+    explains = [n for n in notes if "没钱买" in n or "钱只够买这么多" in n]
     if p["need"] <= 0:
-        assert not dropped
+        assert not explains, "没有缺口却写了缺钱说明"
         return
-    assert dropped, "有缺口却没有任何一行说明原因"
+    assert explains, "有缺口却没有任何一行说明原因"
+    dropped = [it for it in p["rows"] if not it["side"] and "没钱买" in (it.get("note") or "")]
     assert all(it["qty"] == 0 and it["amount"] == 0 for it in dropped)
