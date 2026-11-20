@@ -53,7 +53,9 @@ def test_rows_carry_order_and_instructions(P):
     last = [r for r in d["rows"] if r["step"] == 3]
     assert len(last) == 1 and last[0]["code"] == "161119"          # 最大那笔场外兜底
     assert all(r["how"] for r in d["rows"] if r["amount"] > 0)
-    assert "取 2 手" in next(r for r in d["rows"] if r["code"] == "511130")["note"]
+    # 备注只写差额，不再复述「按整手取 N 手」（手数在行右侧）
+    note = next(r for r in d["rows"] if r["code"] == "511130")["note"]
+    assert note.startswith("目标 ¥") and "多 ¥" in note
     assert any("先买场内" in s for s in d["steps"]) and any("记一笔" in s for s in d["steps"])
     assert next(r for r in d["rows"] if r["code"] == "511130")["px_src"] == "现价"
 
@@ -64,7 +66,7 @@ def test_rounding_up_never_overspends(P):
                   pd.Series({"credit": 0.1, "bond_30y": 0.9}))
     d = p.dca(10000, PX)
     by = {r["code"]: r for r in d["rows"]}
-    assert by["511130"]["qty"] == 0 and "并进" in by["511130"]["note"]
+    assert by["511130"]["qty"] == 0 and "这次不买" in by["511130"]["note"]
     assert abs(by["161119"]["amount"] - 10000) < 0.01 and abs(d["buy"] - 10000) < 0.01
 
 
@@ -121,3 +123,33 @@ def test_order_quantity_fee_rate_contract():
     exch = {"unit": "股", "lot": 100}
     q1, a1 = order_quantity(exch, 25000, 110.0, fee_rate=0.0008)   # 场内不看费率
     assert q1 == 200 and a1 == pytest.approx(22000)
+
+
+def test_rows_carry_lots_price_and_fee(P):
+    """每行都要能照着下单：场内给「手 + 市价 + 佣金」，场外给「金额 + 净值 + 申购费」。
+
+    2026-11-21 用户：「买入需要加上多少手以及市价和费用，场内的按手，场外的按金额」。
+    原来页面只给一个金额和一个份数，场内还得自己拿份数除 100。
+    """
+    d = P.dca(100000, PX)
+    by = {r["code"]: r for r in d["rows"]}
+
+    for c in ("511130", "159981"):                       # 场内
+        r = by[c]
+        assert r["lots"] is not None and r["lots"] > 0
+        assert r["lot"] == 100
+        assert r["qty"] == pytest.approx(r["lots"] * r["lot"])
+        assert r["lot_size"] == pytest.approx(r["px"] * 100)
+        assert r["fee_kind"] == "佣金"
+        assert r["pay"] == pytest.approx(r["amount"] + r["fee"])
+        assert r["fee"] == pytest.approx(max(r["amount"] * 1.5e-4, 5.0), abs=0.01)
+
+    for c in ("161119", "007467"):                       # 场外：没有「手」，按金额申购
+        r = by[c]
+        assert r["lots"] is None and r["lot_size"] == 0
+        assert r["fee_kind"] == "申购费"
+        assert r["pay"] == pytest.approx(r["amount"])    # 实付已含申购费
+        assert r["qty"] == pytest.approx((r["amount"] - r["fee"]) / r["px"])
+
+    # 各行实付相加就是投入总额（场内佣金、场外申购费都在里面）
+    assert sum(r["pay"] for r in d["rows"]) == pytest.approx(100000, abs=0.02)

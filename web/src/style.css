@@ -35,6 +35,9 @@ html,body{ margin:0; background:var(--bg); color:var(--ink);
 .tag.real{ color:var(--brand); background:var(--brand-soft); }
 .tag.buy{ color:var(--up); background:#FEECEC; } .tag.sell{ color:var(--down); background:#E8F7EE; }
 .tag.gray{ color:var(--sub); background:#F1F2F4; }
+/* 场内（交易所，按股成交）/ 场外（申购赎回，按金额）—— 记账页两套表单的区分标签 */
+.tag.etf{ color:var(--brand); background:var(--brand-soft); }
+.tag.otc{ color:var(--sub); background:#F1F2F4; }
 /* 转场：往深处走右侧滑入，返回左侧滑回。
    两层同时存在，而页面根节点本身透明（背景在 body 上）：旧页若只移出一小截又保持半透明，
    就会整片淡在视口里形成「残影」，动画结束才消失。所以让退场页不透明地完整移出视口，

@@ -813,36 +813,40 @@ class Portfolio:
             note, how, step = "", "", 0
             if amt <= 0:
                 lost += 0.0 if absorb else it["want"]
-                note = (f"不足半手（一手 ≈ ¥{it['px'] * it['lot']:,.0f}），这次不买，钱并进「{absorb['m']['f'].get('name') or absorb['m']['code']}」"
+                # 备注只写「为什么买不了」，一行说完；钱去哪了看兜底那笔的金额
+                note = (f"一手 ¥{it['px'] * it['lot']:,.0f} · 这次不买"
                         if absorb and not it["otc"] else
-                        (f'低于最低申购 ¥{float(f.get("min_amount") or 1):,.0f}' if it["otc"]
-                         else f"不足一手（一手 ≈ ¥{it['px'] * it['lot']:,.0f}）"))
+                        (f'最低申购 ¥{float(f.get("min_amount") or 1):,.0f}' if it["otc"]
+                         else f"一手 ¥{it['px'] * it['lot']:,.0f}"))
             elif not it["otc"]:
                 step = 1
-                lots = int(it["qty"] / it["lot"])
-                how = (f"券商 App 买入 {int(it['qty']):,} 份（{lots} 手），参考{it['px_src']} {it['px']:.3f}，"
-                       f"约 ¥{amt:,.0f} + 佣金约 ¥{fee:,.0f}")
+                how = "券商 App 买入，按市价挂单"
                 if abs(amt - it["want"]) >= it["px"] * it["lot"] * 0.05:
-                    note = (f"目标 ¥{it['want']:,.0f}，按最接近的整手取 {lots} 手，"
-                            f"{'多' if amt > it['want'] else '少'} ¥{abs(amt - it['want']):,.0f}"
-                            + ("，差额由最后一笔场外补齐" if absorb else ""))
+                    note = f"目标 ¥{it['want']:,.0f} · {'多' if amt > it['want'] else '少'} ¥{abs(amt - it['want']):,.0f}"
             elif it is absorb:
                 step = 3
-                how = f"最后一笔：把剩下的 ¥{amt:,.0f} 全部买入（场外按金额，15:00 前下单按当天净值成交）"
+                how = "最后一笔：把剩下的钱全部买入这只，15:00 前下单按当天净值成交"
                 if abs(amt - it["want"]) >= 1:
-                    note = (f"目标 ¥{it['want']:,.0f}；场内取整{'多买' if gap > 0 else '少买'} ¥{abs(gap):,.0f}"
-                            f"、场内佣金约 ¥{sum(fee_of(False, i['m']['code'], i['amt']) for i in exch):,.0f}，"
-                            "都在这一笔里扣 / 补，整笔钱刚好花完")
+                    note = f"含取整差 ¥{abs(gap):,.0f}"
             else:
                 step = 2
-                how = f"基金 App 按金额买入 ¥{amt:,.0f}（15:00 前下单按当天净值成交）"
+                how = "基金 App 按金额买入，15:00 前下单按当天净值成交"
             if amt > 0:
                 buy += amt + (fee if not it["otc"] else 0.0)
                 fee_tot += fee
+            # 下单要能照着抄：场内给「手」，场外给「金额」（2026-11-21 用户
+            # 「买入需要加上多少手以及市价和费用，场内的按手，场外的按金额」）。
+            # 场内的 amt 只是成交额，佣金要另付，所以实付 = amt + fee；
+            # 场外的 amt 本身就是实付（含申购费，份额已按扣费后算）。
             rows.append({"code": m["code"], "name": name,
                          "slot": HG.slot_label(self.holdings, m["slot"]), "otc": it["otc"],
                          "unit": "份", "want": it["want"], "amount": amt, "qty": float(it["qty"]),
                          "px": it["px"], "px_src": it["px_src"], "fee": fee, "step": step, "how": how,
+                         "lots": None if it["otc"] else int(round(it["qty"] / it["lot"])),
+                         "lot": it["lot"], "lot_size": (it["px"] * it["lot"]) if not it["otc"] else 0.0,
+                         "fee_kind": "申购费" if it["otc"] else "佣金",
+                         "fee_rate": (rate_of(m["code"]) if it["otc"] else FEES.COMMISSION_RATE),
+                         "pay": (amt + fee) if (amt > 0 and not it["otc"]) else amt,
                          "w_tgt": m["slot_tgt_w"], "x": it["x"], "slot_n": m["slot_n"], "note": note})
         rows.sort(key=lambda r: (r["step"] == 0, r["step"]))
         steps = []

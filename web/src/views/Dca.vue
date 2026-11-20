@@ -9,35 +9,40 @@
       </div>
       <template v-if="d && +amount > 0">
         <div class="sum">
-          <div><span>花出去</span><b class="num">¥{{ money(d.buy, 0) }}</b></div>
+          <div><span>实付（含费）</span><b class="num">¥{{ money(d.buy, 0) }}</b></div>
           <div><span>剩下</span><b class="num">¥{{ money(Math.max(0, +amount - d.buy), 0) }}</b></div>
-          <div><span>手续费约</span><b class="num">¥{{ money(d.fee, 0) }}</b></div>
+          <div><span>其中手续费</span><b class="num">¥{{ money(d.fee, 0) }}</b></div>
         </div>
         <p class="hint" v-if="d.lost > 1">有 ¥{{ money(d.lost, 0) }} 因为不够一手买不进，这次先不投，下次一起买</p>
-        <!-- 怎么买：照着顺序下单（2026-11-14 用户「操作的时候应该提示下，否则不知道怎么买」） -->
-        <div class="card how" v-if="d.steps?.length">
-          <div class="how-t">怎么买 · 按这个顺序</div>
-          <ol><li v-for="(s, i) in d.steps" :key="i">{{ s }}</li></ol>
-        </div>
-        <div class="sec-t"><span>每只买多少 · 按下单顺序</span><span>金额</span></div>
+        <div class="sec-t"><span>每只买多少 · 按下单顺序</span><span>手数 / 金额</span></div>
         <van-cell-group inset>
           <van-cell v-for="r in d.rows" :key="r.code">
             <template #title>
-              <div class="rn"><span v-if="r.step" class="stp" :class="'s' + r.step">{{ '①②③'[r.step - 1] }}</span>{{ r.name }}</div>
-              <div class="rs">{{ r.code }} · {{ r.otc ? '场外' : '场内' }} · {{ r.slot }} · 目标 {{ r.w_tgt.toFixed(1) }}%<template v-if="r.slot_n > 1"> · 位置内 {{ r.x.toFixed(0) }}%</template></div>
-              <div class="rs howl" v-if="r.how">{{ r.how }}</div>
+              <div class="rn"><span v-if="r.step" class="stp" :class="'s' + r.step">{{ '①②③'[r.step - 1] }}</span>
+                <span class="nm">{{ r.name }}</span></div>
+              <div class="rs"><span class="tag" :class="r.otc ? 'otc' : 'etf'">{{ r.otc ? '场外' : '场内' }}</span>
+                <span class="num">{{ r.code }}</span> · 目标 {{ r.w_tgt.toFixed(1) }}%<template v-if="r.slot_n > 1"> · 位置内 {{ r.x.toFixed(0) }}%</template></div>
               <div class="rs warn" v-if="r.note">{{ r.note }}</div>
             </template>
+            <!-- 列表只说「下多少」：手数或金额 + 实付。市价、佣金、份额都在「记一笔」里 -->
             <template #value>
-              <div class="num rv" :class="{ zero: !r.amount }">¥{{ money(r.amount, 0) }}</div>
-              <div class="num rs" v-if="r.qty">{{ money(r.qty, r.otc ? 2 : 0) }} {{ r.unit }}</div>
+              <div class="num rv" :class="{ zero: !r.amount }">
+                <template v-if="!r.amount">—</template>
+                <template v-else-if="r.otc">¥{{ money(r.amount, 0) }}</template>
+                <template v-else>{{ r.lots }} 手</template>
+              </div>
+              <div class="num rs" v-if="r.amount && !r.otc">实付 ¥{{ money(r.amount + r.fee, 0) }}</div>
+              <!-- 场外金额就是实付，所以单独写手续费；免申购费的 C 类直接说免，不写 ¥0 -->
+              <div class="num rs" v-if="r.amount && r.otc">
+                <template v-if="r.fee > 0">手续费 ¥{{ money(r.fee, 2) }}</template>
+                <template v-else>免申购费</template>
+              </div>
               <van-button v-if="r.amount" size="mini" round plain type="primary" class="rb"
                           :to="{ path: `/a/${aid}/record`, query: r.otc ? { code: r.code, side: '买入', amount: r.amount }
-                            : { code: r.code, side: '买入', amount: Math.round((r.amount + r.fee) * 100) / 100, nav: r.px } }">记一笔</van-button>
+                            : { code: r.code, side: '买入', qty: Math.round(r.qty), nav: r.px, fee: r.fee } }">记一笔</van-button>
             </template>
           </van-cell>
         </van-cell-group>
-        <p class="hint">新钱优先补「低于目标」的位置；场内按整手（最接近目标）、场外按金额，取整差额由最后一笔场外补齐。投完再看一眼「调仓」页有没有新的偏离</p>
       </template>
       <p v-else class="empty-tip">输入这次要投的金额，按目标比例算出每只该买多少</p>
     </div>
@@ -72,14 +77,13 @@ watch(amount, v => {
 .sum > div{ min-width:0; text-align:center; }
 .sum span{ display:block; font-size:12px; color:var(--muted); } .sum b{ display:block; font-size:16px; margin-top:4px; }
 .hint{ font-size:12px; color:var(--muted); margin:8px 18px 0; line-height:1.6; }
-.rn{ font-size:14.5px; font-weight:500; } .rs{ font-size:12px; color:var(--muted); margin-top:2px; }
+.rn{ display:flex; align-items:center; gap:5px; font-size:14.5px; font-weight:500; }
+.nm{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .rs{ font-size:12px; color:var(--muted); margin-top:2px; }
+/* 数值列定宽：手数 / 市价 / 佣金三行要跨行右对齐（同 Home.vue 持仓列表的做法） */
+:deep(.van-cell__value){ min-width:92px; text-align:right; }
 .rs.warn{ color:#B45309; }
 .rv{ color:var(--up); font-weight:650; font-size:15px; } .rv.zero{ color:var(--muted); font-weight:400; }
 .rb{ margin-top:4px; }
-.how{ margin:12px 12px 0; padding:12px 14px; }
-.how-t{ font-size:13px; font-weight:600; margin-bottom:6px; }
-.how ol{ margin:0; padding-left:18px; font-size:12.5px; line-height:1.75; color:var(--sub); }
 .stp{ display:inline-block; margin-right:5px; font-weight:700; }
 .stp.s1{ color:#1E40AF; } .stp.s2{ color:#0F766E; } .stp.s3{ color:#B45309; }
-.rs.howl{ color:var(--sub); line-height:1.55; }
 </style>
