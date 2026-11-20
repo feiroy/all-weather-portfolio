@@ -71,7 +71,10 @@
                 </a>
                 <template v-if="goneOpen[s.slot]">
                   <div v-for="f in goneF(s)" :key="f.code" class="fr gr">
-                    <div class="fn"><div>{{ f.name }}</div><small>{{ f.code }} · 占比 0</small></div>
+                    <div class="fn"><div>{{ f.name }}</div>
+                      <!-- 卖完（份额 0）就显示「已清仓」：这一笔做完了，不用再管；
+                           还有份额就是「待卖出 N 份」，等下次调仓或手动卖 -->
+                      <small>{{ f.code }} · 占比 0 · {{ f.shares > 0 ? '待卖出 ' + qty(f.shares, f.unit) + ' ' + f.unit : '已清仓' }}</small></div>
                     <a class="rs" @click="restoreOne(s, f)">恢复持有</a>
                     <van-icon name="delete-o" class="rm" @click="purge(s, f)" />
                   </div>
@@ -104,7 +107,7 @@ import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { showConfirmDialog, showSuccessToast, showFailToast } from 'vant'
 import { get, peek, post, dataVer } from '../api'
-import { money } from '../fmt'
+import { money, qty } from '../fmt'
 import SubBar from '../components/SubBar.vue'
 import PremiumTag from '../components/PremiumTag.vue'
 const aid = useRoute().params.aid

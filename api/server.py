@@ -917,7 +917,9 @@ async def weights(request, aid, P, a):
                       "funds": [{"code": f["code"], "name": f.get("name") or FL.fund_name(f["code"]) or f["code"],
                                  "unit": f.get("unit"), "share": _r(f.get("share") or 0, 4),
                                  # closed 只是「折进不持有区」的显示标记，语义等于 share=0
-                                 "closed": bool(f.get("closed"))} for f in HG.funds(h)]})
+                                 "closed": bool(f.get("closed")),
+                                 # 当前实际份额：0 表示调仓那一笔已经卖掉（页面显示「已清仓」）
+                                 "shares": _r(float(P.pos.get(f["code"], 0) or 0), 2)} for f in HG.funds(h)]})
     return J({"account": _acct_info(aid, a), "strategies": [{"key": k, "name": STRAT_NAME[k]} for k in KEYS],
               "rows": rows, "slots": slots,
               # 当前策略的目标权重是拿哪些基金算的：used = 已按我的基金算，skipped = 仍用项目默认
