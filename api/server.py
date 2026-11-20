@@ -1249,6 +1249,82 @@ async def market_holders(request: Request):
     return J({"rows": rows, "asof": rows[-1]["d"]})
 
 
+def _holder_funds(accounts_only: bool = False) -> list[tuple[str, str]]:
+    """持有人结构要抓的基金：账户选基 + 交易过的代码 + 策略库标的，按出现顺序去重。
+
+    与 `_quote_codes` 分开：那个只要场内（算市价），这里场内场外都要（都有半年报披露）。
+    """
+    from allweather import holdings as HG
+    from allweather import strategies as ST
+
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+
+    def add(code, name=""):
+        code = str(code or "").strip()
+        if not code or code in seen:
+            return
+        seen.add(code)
+        out.append((code, name or FL.fund_name(code) or code))
+
+    try:
+        for rec in AC.list_accounts():
+            a = AC.load(rec["id"]) or {}
+            for t in a.get("trades") or []:
+                add(t.get("code"), t.get("name") or "")
+            for slot, h in (a.get("holdings") or {}).items():
+                for f in HG.funds(h if isinstance(h, dict) else {}):
+                    add(f.get("code"), f.get("name") or "")
+    except Exception:  # noqa: BLE001  账户坏了也要把策略标的抓下来
+        pass
+    if accounts_only:
+        return out
+    try:
+        for s in ST.load():
+            for f in s.get("funds") or []:
+                add(f.get("code"), f.get("name") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+async def market_holders_funds(request: Request):
+    """持仓基金各自的持有人结构（半年报）：机构 / 个人 / 总份额，单位亿份。
+
+    只读 `data/holders/funds.csv`（不联网）。用户 2026-11-21：「是各个基金的，不是整体的」。
+    返回按账户选基顺序排，没抓到数据的基金也列出来（`note` 说明），页面上不至于「少了某只」。
+    """
+    from allweather import holders as HD
+
+    df = HD.load_funds()
+    want = _holder_funds()
+    mine = {c for c, _ in _holder_funds(accounts_only=True)}
+    if df.empty:
+        return J({"funds": [], "asof": None, "note": "还没有各基金的持有人结构，点「更新数据」抓一次"})
+    asof = str(df["日期"].max())
+    names = {c: n for c, n in want}
+    codes = [c for c, _ in want if c in set(df["代码"])]
+    codes += [c for c in df["代码"].unique() if c not in set(codes)]   # 已不在账户里的旧基金排后面
+    funds = []
+    for code in codes:
+        g = df[df["代码"] == code].sort_values("日期")
+        if g.empty:
+            continue
+        funds.append({
+            "code": code,
+            "name": names.get(code) or str(g["名称"].iloc[-1]),
+            "otc": not _is_exchange(code),
+            "mine": code in mine,
+            "rows": [{
+                "d": r["日期"],
+                "inst_pct": _r(r["机构比例"]), "ind_pct": _r(r["个人比例"]),
+                "inner_pct": _r(r["内部比例"]),
+                "total": _r(r["总份额"], 4), "inst": _r(r["机构份额"], 4), "ind": _r(r["个人份额"], 4),
+            } for r in g.to_dict("records")],
+        })
+    return J({"funds": funds, "asof": asof})
+
+
 def _same_day_premium(code: str) -> dict:
     """同一天口径的折溢价：最近一个有收盘价的交易日，收盘价 ÷ 同日净值 − 1。
 
@@ -1528,7 +1604,14 @@ def _do_update():
             _h_ok, e8 = HD.update_market()
         except Exception as e:  # noqa: BLE001
             e8 = [f"持有人结构没更新上：{str(e)[:120]}（不影响行情，下次再点一次）"]
-        _UPD["errors"] = list(e1) + list(e2) + list(e3) + list(e4) + e5 + e6 + e7 + e8
+        # 各基金的持有人结构（同样是半年报）：只在新报告期披露后才会真联网，
+        # `update_funds` 内部按「最新一期抓没抓过」跳过，十几只基金一般 5 秒内跑完
+        try:
+            from allweather import holders as HD
+            _f_ok, e9 = HD.update_funds(_holder_funds())
+        except Exception as e:  # noqa: BLE001
+            e9 = [f"基金持有人结构没更新上：{str(e)[:120]}（不影响行情）"]
+        _UPD["errors"] = list(e1) + list(e2) + list(e3) + list(e4) + e5 + e6 + e7 + e8 + e9
     except Exception as e:  # noqa: BLE001
         _UPD["errors"] = [f"更新失败：{str(e)[:160]}"]
     finally:
@@ -1905,6 +1988,7 @@ routes = [
     Route("/api/market/strategy-funds", strategy_funds),
     Route("/api/market/valuation", valuation),
     Route("/api/market/holders", market_holders),
+    Route("/api/market/holders/funds", market_holders_funds),
     Route("/api/market/premium", etf_premium),
     Route("/api/market/valuation/{code}", valuation_hist),
     Route("/api/market/fund-search", fund_search),

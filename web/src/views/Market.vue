@@ -37,7 +37,7 @@ const cards = [
   { k: 'signals', icon: 'filter-o', t: '策略信号', d: '三个策略这一轮触发了哪些趋势过滤', bg: '#FEF3C7' },
   { k: 'backtest', icon: 'chart-trending-o', t: '策略回测', d: '三个策略的历史回测、调仓节奏对比、自定义策略', bg: '#F3E8FF' },
   { k: 'valuation', icon: 'bar-chart-o', t: '指数估值', d: '指数 PE / PB 分位，贵不贵', bg: '#CFFAFE' },
-  { k: 'holders', icon: 'friends-o', t: '持有人结构', d: '机构和个人各持有多少', bg: '#E0F2FE' },
+  { k: 'holders', icon: 'friends-o', t: '持有人结构', d: '每只基金里机构占多少', bg: '#E0F2FE' },
 ]
 </script>
 <style scoped>

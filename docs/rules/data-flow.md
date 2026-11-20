@@ -21,6 +21,7 @@
 | 账户 / 策略 / 回测 | `data/accounts/`、`output/nv_curves.csv` | 记账接口、`py main.py` | 直接读 |
 | 基金费率 / 档案 | `data/fund_fees.json`（场外净值目录同级） | `FEES.get()`（更新按钮的 `fees.refresh`）+ 基金检索的 `?fresh=1` | **`FEES.cached()`**，不是 `get()` |
 | 持有人结构（全市场） | `data/holders/market.csv` | `holders.update_market()`（更新按钮第 8 步，30 天内不重复抓） | `holders.load_market()`，页面零联网 |
+| 持有人结构（各基金） | `data/holders/funds.csv` | `holders.update_funds()`（更新按钮同一步；按「最新报告期抓没抓过」跳过，`expected_period` 期末 +100 天） | `holders.load_funds()`，页面零联网 |
 
 快照是**唯一价源**，不设 TTL、不在后台补价。价格「有多新」由 `QUOTE.snapshot_at()` 说明，
 页面把时间显示出来（`quote_at` / `nav_last`），而不是自己去刷新它。

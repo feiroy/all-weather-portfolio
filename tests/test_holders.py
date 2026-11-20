@@ -54,3 +54,63 @@ def test_update_market_skips_when_fresh(tmp_path, monkeypatch):
         raise AssertionError("文件还新，不该联网")
     monkeypatch.setattr(H, "_norm", boom)
     assert H.update_market() == ([], [])
+
+
+# ------------------------------------------------------------------ 各基金（F10 cyrjg）
+F10_HTML = (
+    'var apidata={ content:"<table class=\'w782 comm cyrjg\'><thead><tr><th>公告日期</th>'
+    '<th>机构持有比例</th><th>个人持有比例</th><th>内部持有比例</th><th>总份额（亿份）</th></tr></thead>'
+    '<tbody><tr><td>2026-06-30</td><td class=\'tor\'>12.20%</td><td class=\'tor\'>48.95%</td>'
+    '<td class=\'tor\'>38.86%</td><td class=\'tor\'>99.32</td></tr>'
+    '<tr><td>2025-12-31</td><td class=\'tor\'>12.74%</td><td class=\'tor\'>43.74%</td>'
+    '<td class=\'tor\'>43.52%</td><td class=\'tor\'>98.11</td></tr>'
+    '<tr><td>2019-12-17</td><td class=\'tor\'>81.66%</td><td class=\'tor\'>18.34%</td>'
+    '<td class=\'tor\'>0.00%</td><td class=\'tor\'>3.11</td></tr></tbody></table>",arryear:[2026,2025]};'
+)
+
+
+def test_parse_f10_keeps_report_dates_only():
+    """F10 里「成立 / 上市日」那行不是报告期，混进来会让多只基金的时间轴错位。"""
+    out = H._parse_f10(F10_HTML)
+    assert list(out["日期"]) == ["2025-12-31", "2026-06-30"]
+    last = out.iloc[-1]
+    assert last["总份额"] == 99.32
+    assert abs(last["机构份额"] - 99.32 * 0.122) < 0.001, "机构份额 = 总份额 × 机构比例"
+    assert abs(last["个人份额"] - 99.32 * 0.4895) < 0.001
+
+
+def test_parse_f10_empty_on_garbage():
+    assert H._parse_f10("var apidata={ content:\"\",arryear:[]};").empty
+
+
+def test_expected_period_waits_for_disclosure():
+    """报告期后 100 天才算「该有了」：半年报 60 天、年报 90 天，别在没披露时反复抓。"""
+    assert H.expected_period(pd.Timestamp("2026-11-21")) == "2026-06-30"
+    assert H.expected_period(pd.Timestamp("2026-08-01")) == "2025-12-31", "7 月还没出半年报"
+    assert H.expected_period(pd.Timestamp("2027-04-20")) == "2026-12-31"
+
+
+def test_update_funds_merges_and_skips_up_to_date(tmp_path, monkeypatch):
+    """同一只基金重复抓不产生重复行；已到最新报告期的直接跳过（不联网）。"""
+    monkeypatch.setattr(H, "HOLD_DIR", tmp_path)
+    monkeypatch.setattr(H, "FUND_CSV", tmp_path / "funds.csv")
+    monkeypatch.setattr(H, "expected_period", lambda today=None: "2026-06-30")
+    monkeypatch.setattr(H, "_fetch_one", lambda code: H._parse_f10(F10_HTML))
+    monkeypatch.setattr(H.time, "sleep", lambda s: None)
+
+    ok, err = H.update_funds([("513500", "标普 500 ETF")])
+    assert ok and not err
+    df = H.load_funds()
+    assert list(df["代码"].unique()) == ["513500"] and len(df) == 2
+    assert df["名称"].iloc[0] == "标普 500 ETF"
+
+    def boom(code):
+        raise AssertionError("已经抓到 2026-06-30，不该再联网")
+    monkeypatch.setattr(H, "_fetch_one", boom)
+    assert H.update_funds([("513500", "标普 500 ETF")]) == ([], [])
+
+
+def test_load_funds_without_file_is_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr(H, "FUND_CSV", tmp_path / "nope.csv")
+    df = H.load_funds()
+    assert df.empty and list(df.columns) == H.FUND_COLS
