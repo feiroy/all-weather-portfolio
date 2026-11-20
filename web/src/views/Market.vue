@@ -31,12 +31,13 @@ const load = async (fresh = false) => {
   get('/api/market/valuation', { fresh }).then(x => { val.value = x })
 }
 load(); onActivated(() => load()); watch(dataVer, () => load(true))
-// 四个入口各一种颜色，避开红绿（那是涨跌的语义色）；顺序和 Streamlit 版一致
+// 每个入口一种颜色，避开红绿（那是涨跌的语义色）；顺序和 Streamlit 版一致
 const cards = [
   { k: 'funds', icon: 'search', t: '基金检索', d: '搜任意基金，看走势、回撤、和别的基金对比', bg: '#EEF2FF' },
   { k: 'signals', icon: 'filter-o', t: '策略信号', d: '三个策略这一轮触发了哪些趋势过滤', bg: '#FEF3C7' },
   { k: 'backtest', icon: 'chart-trending-o', t: '策略回测', d: '三个策略的历史回测、调仓节奏对比、自定义策略', bg: '#F3E8FF' },
   { k: 'valuation', icon: 'bar-chart-o', t: '指数估值', d: '指数 PE / PB 分位，贵不贵', bg: '#CFFAFE' },
+  { k: 'holders', icon: 'friends-o', t: '持有人结构', d: '机构和个人各持有多少', bg: '#E0F2FE' },
 ]
 </script>
 <style scoped>

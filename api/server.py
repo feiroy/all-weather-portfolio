@@ -1228,6 +1228,27 @@ async def valuation_hist(request: Request):
               "pb": [_r(v, 4) if pd.notna(v) and v > 0 else None for v in h.get("pb", pd.Series(index=h.index))]})
 
 
+async def market_holders(request: Request):
+    """全市场公募基金的持有人结构（半年报）：机构 / 个人 / 总份额。
+
+    只读 `data/holders/market.csv`（不联网）；份额换算成万亿份再给前端，
+    省得页面里到处除以 1e4。
+    """
+    from allweather import holders as HD
+    df = HD.load_market()
+    if df.empty:
+        return J({"rows": [], "asof": None, "note": "还没有数据，点「更新数据」拉一次"})
+    rows = []
+    for r in df.to_dict("records"):
+        rows.append({
+            "d": r["日期"],
+            "n": int(r["基金家数"]) if pd.notna(r["基金家数"]) else None,
+            "inst_pct": _r(r["机构比例"]), "ind_pct": _r(r["个人比例"]), "inner_pct": _r(r["内部比例"]),
+            "total": _r(r["总份额"] / 1e4, 4), "inst": _r(r["机构份额"] / 1e4, 4), "ind": _r(r["个人份额"] / 1e4, 4),
+        })
+    return J({"rows": rows, "asof": rows[-1]["d"]})
+
+
 def _same_day_premium(code: str) -> dict:
     """同一天口径的折溢价：最近一个有收盘价的交易日，收盘价 ÷ 同日净值 − 1。
 
@@ -1499,7 +1520,15 @@ def _do_update():
                       f"这几只页面显示净值口径"]
         except Exception as e:  # noqa: BLE001
             e7 = [f"行情快照没写成：{str(e)[:120]}（页面沿用上一次的价，再点一次）"]
-        _UPD["errors"] = list(e1) + list(e2) + list(e3) + list(e4) + e5 + e6 + e7
+        # 全市场持有人结构（半年报口径，用户 2026-11-21 要的研究页）：数据半年才变，
+        # 模块内自己按 30 天节流，接口挂了只报一条，不影响行情
+        e8 = []
+        try:
+            from allweather import holders as HD
+            _h_ok, e8 = HD.update_market()
+        except Exception as e:  # noqa: BLE001
+            e8 = [f"持有人结构没更新上：{str(e)[:120]}（不影响行情，下次再点一次）"]
+        _UPD["errors"] = list(e1) + list(e2) + list(e3) + list(e4) + e5 + e6 + e7 + e8
     except Exception as e:  # noqa: BLE001
         _UPD["errors"] = [f"更新失败：{str(e)[:160]}"]
     finally:
@@ -1875,6 +1904,7 @@ routes = [
     Route("/api/market/custom-backtest", custom_backtest, methods=["POST"]),
     Route("/api/market/strategy-funds", strategy_funds),
     Route("/api/market/valuation", valuation),
+    Route("/api/market/holders", market_holders),
     Route("/api/market/premium", etf_premium),
     Route("/api/market/valuation/{code}", valuation_hist),
     Route("/api/market/fund-search", fund_search),
