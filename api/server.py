@@ -637,7 +637,10 @@ async def nav_on(request, aid, P, a):
     day = request.query_params.get("date") or pd.Timestamp.today().strftime("%Y-%m-%d")
     skip = request.query_params.get("skip")
     held = P.held_on(code, day) if skip is None else _held_skip(a, code, day, int(skip))
-    return J({"code": code, "date": day, "nav": _r(P.nav_on(code, day), 4), "held": _r(held, 4)})
+    # hold_days：记账页按它查赎回费阶梯（不传就只能按最长档估，页面上不准）
+    hd = _hold_days(a, code, day, None if skip is None else int(skip))
+    return J({"code": code, "date": day, "nav": _r(P.nav_on(code, day), 4), "held": _r(held, 4),
+              "hold_days": hd})
 
 
 def _held_skip(a, code, day, skip):
@@ -649,12 +652,13 @@ def _held_skip(a, code, day, skip):
     return h
 
 
-def _hold_days(a: dict, code: str, day: str) -> int | None:
+def _hold_days(a: dict, code: str, day: str, skip: int | None = None) -> int | None:
     """估算持有天数：取该基金最早一笔还没卖完的买入（赎回费按 FIFO 先进先出）。"""
     try:
         d = pd.Timestamp(day)
-        buys = sorted(pd.Timestamp(t["date"]) for t in (a.get("trades") or [])
-                      if t.get("code") == code and t.get("side") == "买入" and pd.Timestamp(t["date"]) <= d)
+        buys = sorted(pd.Timestamp(t["date"]) for i, t in enumerate(a.get("trades") or [])
+                      if i != skip and t.get("code") == code and t.get("side") == "买入"
+                      and pd.Timestamp(t["date"]) <= d)
         return int((d - buys[0]).days) if buys else None
     except Exception:  # noqa: BLE001
         return None
@@ -1296,16 +1300,22 @@ async def fund_search(request: Request):
 
 
 async def fund_fee(request: Request):
-    """某只基金的费率（申购/赎回/场内佣金）。记一笔时用它预估手续费，也让页面能解释费率来源。"""
+    """某只基金的费率（申购/赎回/场内佣金）。记一笔时用它预估手续费，也让页面能解释费率来源。
+
+    `days` 传了持有天数时，赎回费按真实阶梯算（不传就是最长档，会偏低）。
+    """
     from allweather import fees as FEES
     code = request.path_params["code"]
     amt = float(request.query_params.get("amount") or 0)
     side = request.query_params.get("side") or "买入"
+    days = request.query_params.get("days")
+    days = int(days) if days not in (None, "", "null") else None
     out = dict(FEES.get(code))
     out["exchange"] = FEES.is_exchange(code)
     out["desc"] = FEES.describe(code)
     if amt > 0:
-        out["fee"] = FEES.buy_fee(code, amt) if side == "买入" else FEES.sell_fee(code, amt, None)
+        out["fee"] = FEES.buy_fee(code, amt) if side == "买入" else FEES.sell_fee(code, amt, days)
+        out["rate"] = round(out["fee"] / amt, 8)
     return J(out)
 
 

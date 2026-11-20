@@ -54,7 +54,9 @@
                   <span class="num">≈ {{ money(o.qty, o.otc ? 2 : 0) }} {{ o.unit }} × {{ money(o.px, 4) }}</span>
                   <span class="num">占比 {{ o.w_now.toFixed(2) }}% → {{ o.w_tgt == null ? '—' : o.w_tgt.toFixed(2) + '%' }}</span>
                   <van-button class="ogo" size="small" round plain type="primary" icon="plus"
-                              :to="{ path: `/a/${aid}/record`, query: { code: o.code, side: o.side, amount: Math.round(o.amount * 100) / 100 } }">记一笔</van-button>
+                              :to="{ path: `/a/${aid}/record`, query: o.otc
+                                ? { code: o.code, side: o.side, amount: Math.round(o.amount * 100) / 100 }
+                                : { code: o.code, side: o.side, qty: Math.round(o.qty), nav: o.px } }">记一笔</van-button>
                 </div>
                 <div class="note" v-if="o.note">{{ o.note }}</div>
                 <div class="note prem" v-if="premWarn(o)">{{ premWarn(o) }}</div>
