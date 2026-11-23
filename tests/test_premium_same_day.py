@@ -39,7 +39,11 @@ def test_same_day_premium_ignores_today_move():
     if not got or not snap.get("ok") or snap.get("premium") is None:
         pytest.skip("没有行情快照或净值存档")
     if snap.get("price") == got["premium_price"]:
-        pytest.skip("快照里的价正好等于上一收盘价，两者本来就该相等")
+        # 收盘后 / 非交易时段，快照价就是上一收盘价 —— 这时两种口径**本来就该相等**。
+        # 原版在这里 skip（2026-11-23 就是这种情况，等于这条断言没跑）；改成断言相等，
+        # 既不用跳过，也顺带验证了「同一个价不会算出两个溢价」。
+        assert got["premium"] == pytest.approx(snap["premium"], abs=1e-6)
+        return
     assert got["premium"] != pytest.approx(snap["premium"], abs=1e-6)
 
 

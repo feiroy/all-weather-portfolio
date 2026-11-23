@@ -72,26 +72,37 @@ def test_expected_nav_date_boundary(now, want):
     assert f"{expected_nav_date(pd.Timestamp(now)):%Y-%m-%d}" == want
 
 
-def test_stale_grace_is_short_when_only_today_missing():
+def test_stale_grace_is_short_when_only_today_missing(monkeypatch):
     """只落后一天（今天的净值还没出）时，宽限期是 10 分钟，不是 1 小时。
 
     原来 1 小时：21:06 拉空一次就卡到 22:06 才重试，用户会以为「一直不更新」。
     2026-11-18 实测：21:31 时 007467 的 11/18 净值在东方财富已经能拉到，
     只是本地缓存说「已是最新」。
+
+    2026-11-23：原版靠「真实缓存恰好落后一天」触发，当天这只基金已经更新，就只能 skip ——
+    一个回归测试能不能跑，取决于今天几点的数据，等于这条断言长期没生效。改成把
+    `expected_nav_date` 推到缓存最后一天之后，与真实数据状态无关。
     """
-    from fund_lookup import NAV_DIR, is_stale, load_cached, expected_nav_date
+    import pandas as pd
+
+    import fund_lookup as FL
 
     code = "007467"
-    p = NAV_DIR / f"{code}.csv"
+    p = FL.NAV_DIR / f"{code}.csv"
     if not p.exists():
         pytest.skip(f"本地没有 {code} 的净值缓存")
-    d = load_cached(code)
-    if d is None or not len(d) or d.index[-1] >= expected_nav_date():
-        pytest.skip("这只基金今天已经更新，构造不出「只落后一天」")
+    d = FL.load_cached(code)
+    if d is None or not len(d):
+        pytest.skip(f"{code} 的净值缓存是空的")
+
+    want = d.index[-1] + pd.Timedelta(days=1)          # 人为造出「只落后一天」
+    monkeypatch.setattr(FL, "expected_nav_date", lambda *a, **k: want)
 
     old = p.stat().st_mtime
     try:
         os.utime(p, (time.time() - 30 * 60, time.time() - 30 * 60))   # 30 分钟前抓的
-        assert is_stale(code) is True, "落后一天 + 半小时前抓过 → 该重试了"
+        assert FL.is_stale(code) is True, "落后一天 + 半小时前抓过 → 该重试了"
+        os.utime(p, (time.time() - 5 * 60, time.time() - 5 * 60))     # 5 分钟前抓的
+        assert FL.is_stale(code) is False, "10 分钟宽限内不重复打接口"
     finally:
         os.utime(p, (old, old))

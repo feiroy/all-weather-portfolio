@@ -40,17 +40,44 @@ def test_buy_never_exceeds_sell_plus_cash(aid):
         f"{aid}: 买入 {p['buy']:.2f} > 卖出 {p['sell']:.2f} + 现金 {p['cash']:.2f}，钱没有出处"
 
 
-@pytest.mark.parametrize("aid", AIDS)
-def test_no_buy_orders_when_nothing_to_fund_them(aid):
-    P = _portfolio(aid)
+def _stuck_portfolio() -> Portfolio:
+    """合成一个「钱没有出处」的账户：超配的那只不足一手卖不掉，欠配的那只却要买。
+
+    原版拿 main / sim-c01062 两个真实账户测，但只要有卖出就 skip —— 2026-11-23 两个
+    账户这一轮都有卖出，这条断言等于完全没跑。合成场景与当日调仓状态无关。
+
+    结构：150 股 511130（一手 100 股）占总资产 100%，目标只留 40%，要卖的部分
+    = 90 股 → 按整手取整成 0 → 卖出 0；同时 510300 欠配 60% → 要买，但现金 0。
+    """
+    hold = {
+        "bond_30y": {"on": True, "funds": [{"code": "511130", "name": "30 年国债 ETF",
+                                            "unit": "股", "lot": 100,
+                                            "min_amount": 1.0, "share": 1.0}]},
+        "hs300": {"on": True, "funds": [{"code": "510300", "name": "沪深300ETF",
+                                         "unit": "股", "lot": 100,
+                                         "min_amount": 1.0, "share": 1.0}]},
+    }
+    trades = [{"date": "2026-01-05", "side": "买入", "code": "511130", "shares": 150,
+               "price": 111.0, "fee": 0, "slot": "bond_30y", "nav": 111.0}]
+    import pandas as pd
+
+    return Portfolio({"holdings": hold, "trades": trades},
+                     pd.Series({"bond_30y": 0.4, "hs300": 0.6}))
+
+
+def test_no_buy_orders_when_nothing_to_fund_them():
+    P = _stuck_portfolio()
+    if any(r["px"] <= 0 for r in P.plan["rows"]):
+        pytest.skip("本地缺这几只基金的净值缓存")
     p = P.plan
-    if p["sell"] > 0.01:
-        pytest.skip(f"{aid} 这一轮有卖出，买入可以由卖出支付")
+    assert p["sell"] <= 0.01, "这个场景里超配部分只有 90 股，按 100 股一手本来就卖不掉"
+    assert p["cash"] <= 0.01
     assert not [o for o in p["orders"] if o["side"] == "买入"], "没卖出也没现金，却给了买入单"
-    if p["need"] > 0:
-        # 缺口要登记出来，页面才能解释「为什么不动 / 还差多少钱」
-        assert P.status()["kind"] == "stuck"
-        assert P.status()["need"] == pytest.approx(p["need"], abs=0.01)
+    assert p["need"] > 0, "钱不够时必须登记缺口，不能悄悄不下单"
+    assert P.status()["kind"] == "stuck"
+    assert P.status()["need"] == pytest.approx(p["need"], abs=0.01)
+    # 缺口要写在行上，用户才知道「不是不用买，是这轮没钱买」
+    assert any("没钱买" in (it.get("note") or "") for it in p["rows"])
 
 
 @pytest.mark.parametrize("aid", AIDS)
