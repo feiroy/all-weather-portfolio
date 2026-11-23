@@ -1325,6 +1325,17 @@ async def market_holders_funds(request: Request):
     return J({"funds": funds, "asof": asof})
 
 
+async def market_macro_policy(request: Request):
+    """宏观政策状态：货币松紧 × 信用松紧，月度。
+
+    只读 `data/macro/policy.csv`（不联网），抓取挂在「更新数据」按钮上。
+    **这页只做状态展示，不产生调仓信号** —— 目标权重仍只由
+    `pipeline.live_target_weights` 算（2026-11-23 用户确认）。
+    """
+    from allweather import macro as MC
+    return J(MC.state())
+
+
 def _same_day_premium(code: str) -> dict:
     """同一天口径的折溢价：最近一个有收盘价的交易日，收盘价 ÷ 同日净值 − 1。
 
@@ -1611,7 +1622,15 @@ def _do_update():
             _f_ok, e9 = HD.update_funds(_holder_funds())
         except Exception as e:  # noqa: BLE001
             e9 = [f"基金持有人结构没更新上：{str(e)[:120]}（不影响行情）"]
-        _UPD["errors"] = list(e1) + list(e2) + list(e3) + list(e4) + e5 + e6 + e7 + e8 + e9
+        # 宏观政策状态（货币 × 信用，月度）：研究区「政策与信用」页的数据源。
+        # 月度数据、3 天节流；四个源任意一个挂了只报一条，不影响行情
+        e10 = []
+        try:
+            from allweather import macro as MC
+            _mc_ok, e10 = MC.update()
+        except Exception as e:  # noqa: BLE001
+            e10 = [f"宏观数据没更新上：{str(e)[:120]}（不影响行情，下次再点一次）"]
+        _UPD["errors"] = list(e1) + list(e2) + list(e3) + list(e4) + e5 + e6 + e7 + e8 + e9 + e10
     except Exception as e:  # noqa: BLE001
         _UPD["errors"] = [f"更新失败：{str(e)[:160]}"]
     finally:
@@ -1989,6 +2008,7 @@ routes = [
     Route("/api/market/valuation", valuation),
     Route("/api/market/holders", market_holders),
     Route("/api/market/holders/funds", market_holders_funds),
+    Route("/api/market/macro_policy", market_macro_policy),
     Route("/api/market/premium", etf_premium),
     Route("/api/market/valuation/{code}", valuation_hist),
     Route("/api/market/fund-search", fund_search),
