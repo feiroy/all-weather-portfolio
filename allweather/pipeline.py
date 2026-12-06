@@ -111,6 +111,56 @@ def run_strategy_backtest(rets, strategy: str, rebal_freq: str = "monthly", **ru
 LIVE_STRATEGY = {"B-Con": "V3-B 保守增强", "B-RP": "V3-B 风险平价", "V3c": "V3c 多元"}
 _NO_FILTERS = dict(nonferr_trend_window=0, wti_trend_window=0, gold_trend_filter=False,
                    equity_trend_assets=None, equity_trend_windows=None)
+DEFAULT_HOLDING_INDICATOR_WINDOW = 30
+
+
+def holding_trend_window(account: dict, code: str) -> int:
+    """当前账户里，这只基金用于趋势过滤的 SMA 窗口；没有过滤返回 0。
+
+    内置策略从 `strategy_backtest_kwargs` 反读，自定义策略从它保存的 `trend_map`
+    反读，避免图表另写一份「沪深300=30、其他=75」的映射而和调仓信号漂移。
+    自定义策略既允许用资产 key（hs300），也允许直接用基金代码（006131）作键。
+    """
+    from . import holdings as HG
+    from . import strategies as ST
+    from .config import ETF_META
+
+    code = str(code or "")
+    holdings = (account or {}).get("holdings") or {}
+    slot, _ = HG.fund_meta(holdings, code)
+    if slot is None:
+        slot = next((a for a, m in ETF_META.items() if str(m.get("code")) == code), None)
+    strategy = str((account or {}).get("strategy") or "B-Con")
+    if strategy.startswith("custom:"):
+        rec = ST.get(strategy.split(":", 1)[1]) or {}
+        tm = {str(k): int(v or 0) for k, v in (rec.get("trend_map") or {}).items()}
+        keys = [str(f.get("key") or "") for f in (rec.get("funds") or [])
+                if str(f.get("code") or "") == code]
+        for key in [code, *keys, slot]:
+            if key and int(tm.get(str(key), 0) or 0) > 0:
+                return int(tm[str(key)])
+        return 0
+    if strategy not in LIVE_STRATEGY or not slot:
+        return 0
+    kw = strategy_backtest_kwargs(LIVE_STRATEGY[strategy])
+    windows = {
+        "nonferr": int(kw.get("nonferr_trend_window") or 0),
+        "ene": int(kw.get("wti_trend_window") or 0),
+        # 旧账户把能源位置保存为 wti（501018），引擎里的新资产 key 是 ene。
+        "wti": int(kw.get("wti_trend_window") or 0),
+        "gold": int(kw.get("gold_trend_window") or 0) if kw.get("gold_trend_filter") else 0,
+    }
+    for asset in kw.get("equity_trend_assets") or []:
+        tm = kw.get("equity_trend_windows") or {}
+        windows[asset] = int(tm.get(asset, kw.get("equity_trend_window") or 0) or 0)
+    return max(0, int(windows.get(slot, 0)))
+
+
+def holding_indicator(account: dict, code: str) -> dict:
+    """持仓详情的均线：所有选基基金都画；无策略过滤时用 SMA30 仅作走势参考。"""
+    signal_window = holding_trend_window(account, code)
+    window = signal_window or DEFAULT_HOLDING_INDICATOR_WINDOW
+    return {"window": window, "label": f"SMA{window}", "signal": bool(signal_window)}
 
 
 def live_target_weights(key: str, panel: pd.DataFrame | None = None,

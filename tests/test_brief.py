@@ -33,12 +33,17 @@ TODAY, YDAY = "2026-11-19", "2026-11-18"
 ACCTS = [{"id": "main", "name": "我的账户", "strategy": "B-Con"},
          {"id": "sim", "name": "模拟实操", "strategy": "V3c"}]
 
+# hold / hold_pct 是 Portfolio.holding() 给的「这只自己的累计」（市值 − 成本、现价 / 成本 − 1），
+# 2026-12-01 用户要求明细里每只都带累计，缺了这两格就只显示「—」。
 MAIN_ROWS = [
-    {"code": "513500", "name": "标普500ETF", "held": True, "day": 43.45, "day_pct": 0.30, "day_state": ""},
-    {"code": "000961", "name": "沪深300联接", "held": True, "day": 80.00, "day_pct": 0.50, "day_state": ""},
+    {"code": "513500", "name": "标普500ETF", "held": True, "day": 43.45, "day_pct": 0.30, "day_state": "",
+     "hold": 120.00, "hold_pct": 1.20},
+    {"code": "000961", "name": "沪深300联接", "held": True, "day": 80.00, "day_pct": 0.50, "day_state": "",
+     "hold": 336.78, "hold_pct": 3.10},
 ]
 SIM_ROWS = [
-    {"code": "511130", "name": "30年国债ETF", "held": True, "day": -12.00, "day_pct": -0.10, "day_state": ""},
+    {"code": "511130", "name": "30年国债ETF", "held": True, "day": -12.00, "day_pct": -0.10, "day_state": "",
+     "hold": 88.00, "hold_pct": 0.88},
 ]
 
 
@@ -81,7 +86,9 @@ def build(main=None, sim=None, main_rows=None, sim_rows=None, now=NOW, accts=Non
         _strategy_name=lambda k: {"B-Con": "V3-B 保守增强", "V3c": "V3c 多元"}.get(k, k),
     )
     with patch.object(BRIEF, "AC", SimpleNamespace(list_accounts=lambda: ACCTS if accts is None else accts)), \
-         patch.object(BRIEF, "_server", lambda: fake):
+         patch.object(BRIEF, "_server", lambda: fake), \
+         patch.object(BRIEF, "_reminder_lines", lambda P, aid, scope="": []), \
+         patch.object(BRIEF, "reminder_html", lambda P, aid, **kw: ""):
         return BRIEF.build(now)
 
 
@@ -204,15 +211,17 @@ class TestMail(unittest.TestCase):
             _strategy_name=lambda k: {"B-Con": "V3-B 保守增强", "V3c": "V3c 多元"}.get(k, k),
         )
         with patch.object(BRIEF, "AC", SimpleNamespace(list_accounts=lambda: ACCTS)), \
-             patch.object(BRIEF, "_server", lambda: fake):
+             patch.object(BRIEF, "_server", lambda: fake), \
+         patch.object(BRIEF, "_reminder_lines", lambda P, aid, scope="": []), \
+         patch.object(BRIEF, "reminder_html", lambda P, aid, **kw: ""):
             md = BRIEF.build_mail(NOW)
         self.assertIn("# 收益简报 · 2026年11月19日", md)
         self.assertIn("## 我的账户 · V3-B 保守增强", md)
         self.assertIn("## 模拟实操 · V3c 多元", md)
         self.assertIn("| 今日收益 | 累计收益 |", md)
-        self.assertIn("| 基金 | 今日收益 | 涨跌 |", md)
-        self.assertIn("| 沪深300联接 | +80.00 | +0.50% |", md)
-        self.assertIn("| 30年国债ETF | -12.00 | -0.10% |", md)
+        self.assertIn("| 基金 | 今日 | 累计 |", md)
+        self.assertIn("| 沪深300联接 | +80.00（+0.50%） | +336.78（+3.10%） |", md)
+        self.assertIn("| 30年国债ETF | -12.00（-0.10%） | +88.00（+0.88%） |", md)
 
     def test_mail_missing_nav_gives_no_table(self):
         p = FakeP(_summ(asof=YDAY), MAIN_ROWS)
@@ -221,7 +230,9 @@ class TestMail(unittest.TestCase):
             _strategy_name=lambda k: k,
         )
         with patch.object(BRIEF, "AC", SimpleNamespace(list_accounts=lambda: ACCTS)), \
-             patch.object(BRIEF, "_server", lambda: fake):
+             patch.object(BRIEF, "_server", lambda: fake), \
+         patch.object(BRIEF, "_reminder_lines", lambda P, aid, scope="": []), \
+         patch.object(BRIEF, "reminder_html", lambda P, aid, **kw: ""):
             md = BRIEF.build_mail(NOW)
         self.assertIn("今天的净值还没出来", md)
         self.assertNotIn("| 基金 |", md, "净值没出时不该摆一张全是旧数的表")
@@ -237,7 +248,9 @@ def html_of(main=None, main_rows=None, accts=None, now=NOW) -> str:
         _strategy_name=lambda k: {"B-Con": "V3-B 保守增强", "V3c": "V3c 多元"}.get(k, k),
     )
     with patch.object(BRIEF, "AC", SimpleNamespace(list_accounts=lambda: ACCTS if accts is None else accts)), \
-         patch.object(BRIEF, "_server", lambda: fake):
+         patch.object(BRIEF, "_server", lambda: fake), \
+         patch.object(BRIEF, "_reminder_lines", lambda P, aid, scope="": []), \
+         patch.object(BRIEF, "reminder_html", lambda P, aid, **kw: ""):
         return BRIEF.build_mail_html(now)
 
 
@@ -287,6 +300,25 @@ class TestMailHtml(unittest.TestCase):
         h = html_of(main_rows=rows)
         self.assertIn("待公布", h)
         self.assertIn("1 只未出", h)
+        # 今日没出不影响累计：那一只看不到今天的涨跌，但累计照样要给
+        row = h.split("沪深300联接")[1].split("</tr>")[0]
+        self.assertIn("+336.78", row, "待公布的基金也要显示它自己的累计")
+
+    def test_fund_rows_carry_cumulative(self):
+        """2026-12-01 用户：「明细表每只基金加累计」—— 每只都要有累计金额和累计收益率。
+
+        这两个数取 `Portfolio.holding()` 的 hold / hold_pct（页面「持有收益」同一口径），
+        不是拿今日去凑；明细里所有基金的累计相加正好等于卡片上的账户累计。
+        """
+        h = html_of()
+        first_card = h.split("模拟实操")[0]
+        self.assertIn(">累计</td>", first_card, "明细表要有累计列")
+        for name, amt, pct in (("标普500ETF", "+120.00", "+1.20%"),
+                               ("沪深300联接", "+336.78", "+3.10%")):
+            row = first_card.split(name)[1].split("</tr>")[0]
+            self.assertIn(amt, row, f"{name} 的累计金额")
+            self.assertIn(pct, row, f"{name} 的累计收益率")
+        self.assertEqual(first_card.count("+120.00"), 1, "累计不能重复出现")
 
     def test_shows_fund_code(self):
         """2026-11-19 用户：「把基金的号码也显示出来」—— 名字下头挂一行小字代码。"""
@@ -378,3 +410,82 @@ class TestMailHtml(unittest.TestCase):
     def test_no_account(self):
         h = html_of(accts=[])
         self.assertIn("还没有账户", h)
+
+
+class TestReminder(unittest.TestCase):
+    """提醒 / 调仓清单的位置与内容（2026-12-02 用户）。
+
+    「每日邮件需要显示那个调仓通知，类似每月月末那个…提醒和调仓方式需要在每个账户前面显示，
+    而不是统一显示在最上面，每月的提醒也需要改一下显示位置的策略」。
+    """
+
+    def _html(self, with_rem):
+        fake = SimpleNamespace(
+            _portfolio=lambda aid: (FakeP(_summ(), MAIN_ROWS if aid == "main" else SIM_ROWS),
+                                    {"name": _name(aid), "strategy": _stg(aid)}),
+            _strategy_name=lambda k: k,
+        )
+        with patch.object(BRIEF, "AC", SimpleNamespace(list_accounts=lambda: ACCTS)), \
+             patch.object(BRIEF, "_server", lambda: fake), \
+             patch.object(BRIEF, "reminder_html",
+                          lambda P, aid, **kw: f"<tr><td>REM-{aid}</td></tr>" if aid in with_rem else ""):
+            return BRIEF.build_mail_html(NOW)
+
+    def test_inside_each_card_before_totals(self):
+        h = self._html({"main", "sim"})
+        self.assertEqual(h.count("REM-"), 2, "每个账户各一份，不是整封信开头一张总卡")
+        first = h.split("我的账户")[1].split("模拟实操")[0]
+        self.assertIn("REM-main", first)
+        self.assertLess(first.index("REM-main"), first.index("今日收益"), "提醒要排在收益数字之前")
+        second = h.split("模拟实操")[1]
+        self.assertIn("REM-sim", second)
+        self.assertLess(second.index("REM-sim"), second.index("今日收益"))
+
+    def test_daily_silent_when_nothing(self):
+        h = self._html(set())
+        self.assertNotIn("REM-", h)
+        self.assertNotIn("提醒", h, "每日没有提醒时不占版面")
+
+
+class _OrderP:
+    """只有 plan / items 的假账户：够 _orders_html 和 reminder_html 用。"""
+    plan = {"orders": [{"code": "513500", "side": "卖出", "shares": 12600.0,
+                        "nav": 2.544, "amount": 32054.4, "liq": True}]}
+
+    def items(self):
+        return [{"code": "513500", "otc": False, "f": {"name": "标普500ETF"}}]
+
+
+class TestRebalanceOrders(unittest.TestCase):
+    def test_order_line_has_side_qty_price_amount(self):
+        h = "".join(BRIEF._orders_html(_OrderP()))
+        for s in ("卖出", "标普500ETF", "513500", "12,600.00 股", "@ 2.544", "32,054.40", "清仓"):
+            self.assertIn(s, h)
+
+    def test_reminder_html_action_watch_and_orders(self):
+        from allweather import reminders as RM
+        rem = {"action": [{"level": "urgent", "text": "需要调仓 1 笔：买入 ¥0、卖出 ¥32,054"}],
+               "watch": [{"level": "warn", "text": "「黄金」偏离 5.1 个百分点", "new": False}],
+               "diff": {"first": True, "new": [], "gone": [], "moved": []}}
+        seen = {}
+
+        def fake_check(P, aid, **kw):
+            seen.update(kw)
+            return rem
+
+        with patch.object(RM, "check", fake_check):
+            h = BRIEF.reminder_html(_OrderP(), "main", scope="day", save_state=False)
+        self.assertEqual(seen.get("save_state"), False, "每日简报不许写提醒快照（这封邮件是纯只读的）")
+        self.assertIn("需要调仓 1 笔", h)
+        self.assertIn("卖出", h)
+        self.assertIn("32,054.40", h)
+        self.assertIn("「黄金」偏离", h)
+
+    def test_empty_text_only_when_asked(self):
+        from allweather import reminders as RM
+        rem = {"action": [], "watch": [], "diff": {"first": True, "new": [], "gone": [], "moved": []}}
+        with patch.object(RM, "check", lambda P, aid, **kw: rem):
+            self.assertEqual(BRIEF.reminder_html(_OrderP(), "main", scope="day"), "")
+            h = BRIEF.reminder_html(_OrderP(), "main", scope="month",
+                                    empty_text="这一期没有要处理的调仓，也没有指标跨越提醒线。")
+        self.assertIn("没有要处理的调仓", h)

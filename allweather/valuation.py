@@ -206,6 +206,25 @@ def load_history(code: str) -> pd.DataFrame:
     return pd.read_csv(p, parse_dates=["date"]).set_index("date").sort_index()
 
 
+def _last_day(p) -> pd.Timestamp:
+    """CSV 第一列（date）的最后一天；没有 / 读不了 → 最小时间（等于「要拉」）。"""
+    try:
+        if not p.exists():
+            return pd.Timestamp.min
+        return pd.Timestamp(pd.read_csv(p, usecols=[0]).iloc[:, 0].max())
+    except Exception:  # noqa: BLE001
+        return pd.Timestamp.min
+
+
+def _want_close_day() -> pd.Timestamp:
+    """指数点位此刻应当有的最后一天：交易日 15:30 后是今天，否则上一个交易日。"""
+    from . import tradecal as TC
+    now = pd.Timestamp.now()
+    if TC.is_trading_day(now) and f"{now:%H:%M}" >= "15:30":
+        return now.normalize()
+    return TC.prev_trading_day(now)
+
+
 def update_danjuan(workers: int = 8) -> tuple[list[str], list[str]]:
     """拉蛋卷快照 + 全部指数历史（有界并发，约 10 秒）。当天已拉过则跳过历史。"""
     msgs, errs = [], []
@@ -215,10 +234,9 @@ def update_danjuan(workers: int = 8) -> tuple[list[str], list[str]]:
     except Exception as e:  # noqa: BLE001
         return msgs, [f"蛋卷估值快照: {str(e)[:120]}"]
     import datetime as _dt
-    today = _dt.date.today()
-    todo = [c for c in snap["代码"]
-            if not (HIST_DIR / f"{c}.csv").exists()
-            or _dt.date.fromtimestamp((HIST_DIR / f"{c}.csv").stat().st_mtime) != today]
+    # 估值历史跟快照的「数据日」走：快照出了新的一天，历史里没有就重拉（不看 mtime，理由同指数点位）
+    dday = {str(c): pd.Timestamp(d) for c, d in zip(snap["代码"], snap["数据日"]) if d}
+    todo = [c for c in snap["代码"] if _last_day(HIST_DIR / f"{c}.csv") < dday.get(str(c), pd.Timestamp.min)]
     if not todo:
         msgs.append("估值历史今日已更新")
         return msgs, errs
@@ -283,13 +301,16 @@ def update_index_prices(codes, workers: int = 6) -> tuple[list[str], list[str]]:
     import datetime as _dt
     PRICE_DIR.mkdir(parents=True, exist_ok=True)
     today = _dt.date.today()
-    todo = [c for c in codes if not (PRICE_DIR / f"{c}.csv").exists()
-            or _dt.date.fromtimestamp((PRICE_DIR / f"{c}.csv").stat().st_mtime) != today]
+    # 判据是「文件里最后一天够不够新」，不是「今天写过没有」：0 点那趟写过一次，
+    # 按 mtime 就会把收盘后的那次也跳过，指数点位整天停在昨天（2026-11-26 改每小时后暴露）
+    want = _want_close_day()
+    todo = [c for c in codes if _last_day(PRICE_DIR / f"{c}.csv") < want]
     fails = []
 
     def one(code):
         try:
             d = _fetch_index_price(code).dropna().sort_values("date")
+            d = d[pd.to_datetime(d["date"]) <= want]      # 盘中那根没收完的 K 线不写，否则收盘后不会再拉
             d.assign(date=d["date"].dt.strftime("%Y-%m-%d")).to_csv(PRICE_DIR / f"{code}.csv", index=False)
         except Exception as e:  # noqa: BLE001
             fails.append(f"{code}: {str(e).splitlines()[0][:50]}")

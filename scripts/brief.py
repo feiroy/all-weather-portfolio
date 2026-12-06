@@ -34,6 +34,23 @@ from allweather import accounts as AC  # noqa: E402
 EPS = 0.005          # 小于半分钱就算平，别写成 +0.00 让人以为漏了
 
 
+def report_day(now: pd.Timestamp | None = None) -> pd.Timestamp:
+    """这封简报报的是**哪一天的数据** —— 跟随「净值该到哪天」，不是墙上时钟的今天。
+
+    2026-11-26 用户把发信时间从 22:30 改到凌晨 1:00：那会儿已经跨到次日，若还拿
+    `now.date()` 去比 `asof`，整封邮件会变成「今天的净值还没出来（最新 11/26）」——
+    报的是隔夜前那个交易日，标题也会写成次日。所以统一取 `expected_nav_date`：
+    交易日 21 点后是当天，之前是上一个交易日（周末、法定节假日自动回退）。
+    22:30 发时它等于今天，行为不变；凌晨 1 点发等于昨天。
+    """
+    now = now or pd.Timestamp.now()
+    try:
+        import fund_lookup as FL
+        return pd.Timestamp(FL.expected_nav_date(now))
+    except Exception:  # noqa: BLE001  日历取不到就退回日历日，别让邮件因此发不出去
+        return now.normalize()
+
+
 def _server():
     """借接口层的 `_portfolio` / `_strategy_name`：口径和页面完全一致，不在这重写。"""
     import api.server as S
@@ -74,13 +91,21 @@ def _fund_rows(P) -> tuple[list[dict], int]:
         name = h.get("name") or h.get("code")
         code = h.get("code") or it.get("code") or ""
         day = float(h.get("day") or 0)
+        # 这只自己的累计：金额 = 市值 − 持仓成本，收益率 = 现价 / 成本价 − 1，
+        # 都是 `Portfolio.holding()` 给的（页面「持有收益」同一口径，不在这重算）。
+        # 今日净值没出也照样有累计 —— 它不依赖今天那一格。
+        cum = h.get("hold")
+        cum_pct = h.get("hold_pct")
+        cum = None if cum is None else float(cum)
         # 只有「状态说没出 且 金额确实为 0」才算待公布。有的基金状态没置位但金额已经算出来
         # （场内实时价跨日），那时金额是计入总数的 —— 写「待公布」会让明细加总对不上总数。
         if h.get("day_state") and abs(day) < EPS:
             pending += 1
-            rows.append({"name": name, "code": code, "day": None, "pct": None})
+            rows.append({"name": name, "code": code, "day": None, "pct": None,
+                         "cum": cum, "cum_pct": cum_pct})
             continue
-        rows.append({"name": name, "code": code, "day": day, "pct": h.get("day_pct")})
+        rows.append({"name": name, "code": code, "day": day, "pct": h.get("day_pct"),
+                     "cum": cum, "cum_pct": cum_pct})
     rows.sort(key=lambda r: (r["day"] is None, -(r["day"] or 0)))
     return rows, pending
 
@@ -103,10 +128,12 @@ def _acct_block(S, aid: str, now: pd.Timestamp) -> str:
     summ = P.summary()
     title = f"▍{a.get('name') or aid}" + (f" · {S._strategy_name(a.get('strategy'))}" if a.get("strategy") else "")
     asof = str(summ.get("asof") or "")
+    rem = _reminder_lines(P, aid, "day")     # 调仓通知与净值出没出无关，两种情况下都要带
 
     # 数据日不是今天就到此为止：报昨天的数字正是在撒谎（2026-11-19 用户要求）
-    if asof != f"{now:%Y-%m-%d}":
-        return "\n".join([title, f"今天的净值还没出来（最新 {asof[5:].replace('-', '/')}），21:00 后公布"])
+    if asof != f"{report_day(now):%Y-%m-%d}":
+        return "\n".join([title, *rem,
+                          f"今天的净值还没出来（最新 {asof[5:].replace('-', '/')}），21:00 后公布"])
 
     lines, pending = _fund_lines(P)
     if summ.get("today_state") == "待更新":
@@ -115,7 +142,7 @@ def _acct_block(S, aid: str, now: pd.Timestamp) -> str:
         today = f"今日 {_money(summ['today'])}（{_pct(summ['today_pct'])}）"
         if pending:
             today += f" · {pending} 只未出"
-    out = [title, today, f"累计 {_money(summ['pnl'])}（{_pct(summ['pnl_pct'])}）"]
+    out = [title, *rem, today, f"累计 {_money(summ['pnl'])}（{_pct(summ['pnl_pct'])}）"]
     if lines:
         out += ["", *lines]
     return "\n".join(out)
@@ -128,8 +155,10 @@ def _acct_block_mail(S, aid: str, now: pd.Timestamp) -> str:
     stg = f" · {S._strategy_name(a.get('strategy'))}" if a.get("strategy") else ""
     title = f"## {a.get('name') or aid}{stg}"
     asof = str(summ.get("asof") or "")
-    if asof != f"{now:%Y-%m-%d}":
-        return f"{title}\n\n今天的净值还没出来（最新 {asof[5:].replace('-', '/')}），21:00 后公布。"
+    rem = _reminder_lines(P, aid, "day")
+    if asof != f"{report_day(now):%Y-%m-%d}":
+        return (f"{title}\n\n" + "\n".join(rem + [""]) +
+                f"今天的净值还没出来（最新 {asof[5:].replace('-', '/')}），21:00 后公布。")
 
     rows, pending = _fund_rows(P)
     if summ.get("today_state") == "待更新":
@@ -138,15 +167,16 @@ def _acct_block_mail(S, aid: str, now: pd.Timestamp) -> str:
         today = f"**{_money(summ['today'])}**（{_pct(summ['today_pct'])}）"
         if pending:
             today += f" · {pending} 只未出"
-    out = [title, "", "| 今日收益 | 累计收益 |", "|---|---|",
+    out = [title, *rem, "", "| 今日收益 | 累计收益 |", "|---|---|",
            f"| {today} | **{_money(summ['pnl'])}**（{_pct(summ['pnl_pct'])}） |"]
     if rows:
-        out += ["", "| 基金 | 今日收益 | 涨跌 |", "|---|---:|---:|"]
+        out += ["", "| 基金 | 今日 | 累计 |", "|---:|---:|---:|"]
         for r in rows:
+            cum = "—" if r.get("cum") is None else f"{_money(r['cum'])}（{_pct(r.get('cum_pct'))}）"
             if r["day"] is None:
-                out.append(f"| {r['name']} | 待公布 | — |")
+                out.append(f"| {r['name']} | 待公布 | {cum} |")
             else:
-                out.append(f"| {r['name']} | {_money(r['day'])} | {_pct(r['pct'])} |")
+                out.append(f"| {r['name']} | {_money(r['day'])}（{_pct(r['pct'])}） | {cum} |")
     return "\n".join(out)
 
 
@@ -155,7 +185,7 @@ def build_mail(now: pd.Timestamp | None = None) -> str:
     now = now or pd.Timestamp.now()
     S = _server()
     ids = [x["id"] for x in AC.list_accounts()]
-    head = f"# 收益简报 · {now:%Y年%-m月%-d日}"
+    head = f"# 收益简报 · {report_day(now):%Y年%-m月%-d日}"
     if not ids:
         return f"{head}\n\n还没有账户。"
     return "\n\n".join([head] + [_acct_block_mail(S, aid, now) for aid in ids]) + "\n"
@@ -228,41 +258,182 @@ def _fit_totals(today_s: str, pnl_s: str) -> tuple[int, int, bool]:
 
 
 def _fund_table_html(funds: list[dict]) -> str:
-    """明细表：名字占满左边，金额和涨跌靠右等宽对齐，手机上竖着扫得下来。"""
+    """明细表：名字占满左边，今日与累计两组数字靠右、各占一列，金额在上、涨跌在下。
+
+    2026-12-01 用户：「明细表每只基金加累计」—— 每只都要看得见它自己累计赚了多少、
+    多少个百分点。今日那一列原来把涨跌单列成第三个数字列，现在把涨跌收到金额底下，
+    腾出来的位置给累计，三列在手机上才不挤（320 视口可用 320px）。
+    """
     th = f"padding:0 0 6px;font-size:11px;color:{MUTED};letter-spacing:.5px;"
     trs = ['<tr class="aw-thead">'
            f'<td style="{th}">基金</td>'
-           f'<td align="right" style="{th}">今日</td>'
-           f'<td align="right" width="64" style="{th}">涨跌</td>'
+           f'<td align="right" width="80" style="{th}">今日</td>'
+           f'<td align="right" width="86" style="{th}">累计</td>'
            "</tr>"]
+
+    def num(v, size) -> str:
+        return (f'<div style="font-family:{MONO};font-size:{size}px;line-height:1.25;'
+                f'overflow-wrap:anywhere;">{_esc(v)}</div>')
+
+    def pct_line(v) -> str:
+        return (f'<div style="margin-top:1px;font-family:{MONO};font-size:11px;line-height:1.25;'
+                f'color:{_tone(v if isinstance(v, (int, float)) else None)};">{_esc(_pct(v))}</div>')
+
     for r in funds:
         cell = f"padding:9px 0;border-top:1px solid {HAIR};"
+        ncell = f"{cell}padding-left:8px;"      # 数字列左留白，两列大额时不会粘成一串
         code = _esc(r.get("code") or "")
         code_line = (f'<div style="margin-top:1px;font-size:11px;font-family:{MONO};'
                      f'color:{MUTED};line-height:1.3;">{code}</div>') if code else ""
+        cum = r.get("cum")
+        cum_cell = (f'<td align="right" width="86" style="{ncell}vertical-align:top;">'
+                    f'{num(_money(cum), 12)}{pct_line(r.get("cum_pct"))}</td>') if cum is not None else \
+                   (f'<td align="right" width="86" style="{ncell}vertical-align:top;font-size:12px;'
+                    f'color:{MUTED};">—</td>')
         if r["day"] is None:
             trs.append("<tr>"
                        f'<td style="{cell}"><div style="font-size:13px;color:{MUTED};line-height:1.45;">'
                        f'{_esc(r["name"])}</div>{code_line}</td>'
-                       f'<td align="right" colspan="2" style="{cell}font-size:12px;color:{MUTED};">待公布</td>'
+                       f'<td align="right" width="80" style="{ncell}vertical-align:top;font-size:12px;'
+                       f'color:{MUTED};">待公布</td>'
+                       f"{cum_cell}"
                        "</tr>")
             continue
         c = _tone(r["day"])
-        amt, pct = _esc(_money(r["day"])), _esc(_pct(r["pct"]))
         trs.append("<tr>"
                    f'<td style="{cell}"><div style="font-size:13px;color:{SUB};line-height:1.45;">'
                    f'{_esc(r["name"])}</div>{code_line}</td>'
-                   f'<td align="right" style="{cell}font-family:{MONO};font-size:13px;color:{c};'
-                   f'overflow-wrap:anywhere;vertical-align:top;">{amt}</td>'
-                   f'<td align="right" style="{cell}font-family:{MONO};font-size:12px;color:{c};'
-                   f'overflow-wrap:anywhere;vertical-align:top;">{pct}</td>'
+                   f'<td align="right" width="80" style="{ncell}vertical-align:top;color:{c};">'
+                   f'{num(_money(r["day"]), 13)}'
+                   f'<div style="margin-top:1px;font-family:{MONO};font-size:11px;line-height:1.25;'
+                   f'color:{c};">{_esc(_pct(r["pct"]))}</div></td>'
+                   f"{cum_cell}"
                    "</tr>")
     return ('<table role="presentation" class="aw-funds" width="100%" cellpadding="0" '
             f'cellspacing="0" border="0" style="border-collapse:collapse;">{"".join(trs)}</table>')
 
 
+# ── 提醒 / 调仓清单（每日、周报、月报共用）────────────────────────────────────
+# 2026-12-02 用户：「每日邮件需要显示那个调仓通知，类似每月月末那个，现在不提示，容易忘记调仓，
+# 提醒和调仓方式需要在每个账户前面显示，而不是统一显示在最上面」。
+# 所以这是一段**账户卡片内部**的 HTML（标题正下方、两个总数之上），不再是整封信开头的一张总卡。
+AMBER, AMBER_BG, AMBER_EDGE = "#B45309", "#FFFBEB", "#EFE0BE"
+
+
+def _order_rows(P) -> list[dict]:
+    """调仓清单的结构化数据：HTML 版和纯文本版共用，不在两处各拼一遍。"""
+    meta: dict[str, tuple[str, str]] = {}
+    for it in P.items():
+        c = str(it.get("code") or "")
+        if c and c not in meta:
+            f = it.get("f") or {}
+            meta[c] = (str(f.get("name") or c), "份" if it.get("otc") else "股")
+    out = []
+    for o in P.plan.get("orders") or []:
+        c = str(o.get("code") or "")
+        name, unit = meta.get(c, (c, "份"))
+        out.append({"side": "买入" if o.get("side") == "买入" else "卖出", "name": name, "code": c,
+                    "unit": unit, "qty": float(o.get("shares") or 0), "px": float(o.get("nav") or 0),
+                    "amt": float(o.get("amount") or 0), "liq": bool(o.get("liq"))})
+    return out
+
+
+def _orders_html(P, limit: int = 8) -> list[str]:
+    """「调仓方式」：一笔一行，买卖方向 + 基金 + 数量 + 金额，照抄 `Portfolio.plan['orders']`。
+
+    不在邮件里另算买卖 —— 页面「调仓」看到的就是这几笔，两处不一样用户会不敢下单。
+    """
+    orders = _order_rows(P)
+    out = []
+    for o in orders[:limit]:
+        side = o["side"]
+        liq = '<span style="color:#B45309;">（清仓）</span>' if o["liq"] else ""
+        out.append(
+            f'<div style="margin-top:8px;padding-top:7px;border-top:1px dashed {AMBER_EDGE};">'
+            f'<div style="font-size:12.5px;line-height:1.5;color:{INK};">'
+            f'<span style="font-weight:600;">{side}</span> {_esc(o["name"])}{liq}'
+            f'<span style="margin-left:5px;font-family:{MONO};font-size:11px;color:{MUTED};">'
+            f'{_esc(o["code"])}</span></div>'
+            f'<div style="margin-top:1px;font-family:{MONO};font-size:12px;line-height:1.5;color:{SUB};">'
+            f'{_esc(f"{o["qty"]:,.2f}")} {o["unit"]} @ {_esc(f"{o["px"]:g}")}'
+            f'　≈ ¥{_esc(f"{o["amt"]:,.2f}")}</div></div>')
+    if len(orders) > limit:
+        out.append(f'<div style="margin-top:6px;font-size:11px;color:{MUTED};">'
+                   f'还有 {len(orders) - limit} 笔，页面「调仓」里看全</div>')
+    return out
+
+
+def _reminder_lines(P, aid: str, scope: str = "") -> list[str]:
+    """纯文本 / Markdown 版的提醒 + 调仓清单，和 HTML 版同一份取数，不写快照。"""
+    from allweather import reminders as RM
+
+    rem = RM.check(P, aid, save_state=False, scope=scope)
+    out = [f"！{a['text']}" for a in rem["action"]]
+    if rem["action"]:
+        for o in _order_rows(P)[:8]:
+            out.append(f"　{o['side']} {o['name']}（{o['code']}）"
+                       f"{o['qty']:,.2f} {o['unit']} ≈ ¥{o['amt']:,.2f}" + ("（清仓）" if o["liq"] else ""))
+    out += [f"　· {w['text']}" for w in rem["watch"][:6]]
+    return out
+
+
+def reminder_html(P, aid: str, *, scope: str = "", save_state: bool = False,
+                  empty_text: str = "") -> str:
+    """一个账户的「提醒 + 调仓清单」，插在它的卡片标题正下方。
+
+    - `save_state`：周/月报照旧写快照（`data/reminders/<aid>__week.json` 等），
+      「与上期相比」才有意义；**每日简报必须 False** —— `mail_brief.py` 是纯只读的，
+      不能因为发封信就改状态文件。
+    - `empty_text`：没有提醒时写的那句话（周/月报保留「这期看过了，没事」这个信号）；
+      每日留空，没事就不占版面。
+    """
+    from allweather import reminders as RM
+
+    rem = RM.check(P, aid, save_state=save_state, scope=scope)
+    if not (rem["action"] or rem["watch"]):
+        if not empty_text:
+            return ""
+        return (f'<tr><td style="padding:8px 20px 0;font-size:12px;line-height:1.6;color:{MUTED};">'
+                f'提醒：{_esc(empty_text)}</td></tr>')
+
+    box = []
+    for a in rem["action"]:
+        c = UP if a["level"] == "urgent" else AMBER
+        box.append(f'<div style="margin-top:6px;font-size:13px;line-height:1.6;color:{c};">'
+                   f'<span style="font-weight:700;">●</span> {_esc(a["text"])}</div>')
+    if rem["action"] and (P.plan.get("orders") or []):
+        box += _orders_html(P)
+    for w in rem["watch"][:6]:
+        c = UP if w["level"] == "urgent" else (AMBER if w["level"] == "warn" else SUB)
+        mark = "新" if w.get("new") else "·"
+        box.append(f'<div style="margin-top:4px;font-size:12px;line-height:1.6;color:{c};">'
+                   f'<span style="font-size:10px;color:{MUTED};">{mark}</span> {_esc(w["text"])}</div>')
+    if len(rem["watch"]) > 6:
+        box.append(f'<div style="margin-top:4px;font-size:11px;color:{MUTED};">'
+                   f'还有 {len(rem["watch"]) - 6} 条，页面「提醒」里看全</div>')
+    d = rem["diff"]
+    if not d.get("first"):
+        bits = []
+        if d["new"]:
+            bits.append(f'新增 {len(d["new"])} 条')
+        if d["gone"]:
+            bits.append(f'已解除 {len(d["gone"])} 条')
+        if d["moved"]:
+            bits.append("、".join(d["moved"][:2]) + (f' 等 {len(d["moved"])} 项变化'
+                                                   if len(d["moved"]) > 2 else ""))
+        if bits:
+            box.append(f'<div style="margin-top:8px;padding-top:8px;border-top:1px solid {AMBER_EDGE};'
+                       f'font-size:11px;line-height:1.7;color:{MUTED};">'
+                       f'与上期相比：{_esc("；".join(bits))}</div>')
+    return (f'<tr><td style="padding:10px 20px 0;">'
+            f'<div style="border:1px solid {AMBER_EDGE};background:{AMBER_BG};border-radius:10px;'
+            f'padding:10px 12px;">'
+            f'<div style="font-size:11px;letter-spacing:2px;color:{AMBER};">提醒</div>'
+            f'{"".join(box)}</div></td></tr>')
+
+
 def _acct_card_html(S, aid: str, now: pd.Timestamp) -> str:
-    """一个账户一张白卡：名字+策略标签 → 今日（主角）+累计（次角）并排 → 每只明细。"""
+    """一个账户一张白卡：名字+策略标签 → 提醒/调仓 → 今日（主角）+累计（次角）→ 每只明细。"""
     P, a = S._portfolio(aid)
     summ = P.summary()
     name = _esc(a.get("name") or aid)
@@ -275,9 +446,12 @@ def _acct_card_html(S, aid: str, now: pd.Timestamp) -> str:
                f'line-height:20px;vertical-align:2px;">{tag_name}</span>')
     rows = [f'<tr><td style="padding:18px 20px 6px;font-size:15px;font-weight:600;color:{INK};">'
             f"{name}{tag}</td></tr>"]
+    # 提醒 + 调仓清单紧跟账户名、在收益数字之前：要动手的事比已发生的收益更急。
+    # 每日不写快照（这封邮件是纯只读的），没有提醒就不占版面。
+    rows.append(reminder_html(P, aid, scope="day", save_state=False))
 
     asof = str(summ.get("asof") or "")
-    if asof != f"{now:%Y-%m-%d}":
+    if asof != f"{report_day(now):%Y-%m-%d}":
         # 净值没出就直说，不摆一张全是旧数的表（同一天已被纠正两次）
         rows.append(f'<tr><td style="padding:6px 20px 20px;font-size:13px;line-height:1.75;'
                     f'color:{SUB};">今天的净值还没出来'
@@ -373,7 +547,7 @@ def build_mail_html(now: pd.Timestamp | None = None) -> str:
             '<tr><td style="padding:2px 0 14px 4px;">'
             f'<div style="font-size:11px;letter-spacing:3px;color:{SUB};">收益简报</div>'
             f'<div style="margin-top:6px;font-size:24px;font-weight:600;font-family:{MONO};'
-            f'color:{INK};">{now:%Y/%m/%d}</div></td></tr></table>')
+            f'color:{INK};">{report_day(now):%Y/%m/%d}</div></td></tr></table>')
     if not ids:
         body = (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
                 f'border="0" style="{CARD_BOX}"><tr><td style="padding:22px 20px;font-size:13px;'
@@ -391,7 +565,7 @@ def build(now: pd.Timestamp | None = None) -> str:
     now = now or pd.Timestamp.now()
     S = _server()
     ids = [x["id"] for x in AC.list_accounts()]
-    head = f"【收益简报】{now:%m/%d}"
+    head = f"【收益简报】{report_day(now):%m/%d}"
     if not ids:
         return f"{head}\n还没有账户"
     if len(ids) == 1:

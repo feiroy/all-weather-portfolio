@@ -397,6 +397,11 @@ def fetch_cgb_yields(existing: pd.DataFrame | None = None):
         return None
 
 
+# 按海外时间收盘的序列：最后几天可能是盘中价，增量时回看重拉（见 fetch_all）
+OVERSEAS_KINDS = {"foreign_fut", "sp500"}
+REFETCH_DAYS = 7
+
+
 def _last_trading_day(end: str) -> str:
     """把结束日期回退到最近的工作日（周六/周日回退到周五）。
 
@@ -438,7 +443,8 @@ def fetch_all(force: bool = False, start: str = DEFAULT_START, end: str = DEFAUL
             continue
         # 全量接口（不支持增量）：treasury/sp500/fx 等每次调用都会下全量，
         # 若今天已经拉过（文件 mtime 是今天），直接跳过，避免重复下载。
-        FULL_FETCH_KINDS = {"treasury", "sp500"}
+        # sp500 不在这里：它是外盘，白天拉到的最后一根没收盘，必须允许当天再拉（见 OVERSEAS_KINDS）
+        FULL_FETCH_KINDS = {"treasury"}
         if (not force) and kind in FULL_FETCH_KINDS and path.exists():
             import datetime as _dt
             mday = _dt.date.fromtimestamp(path.stat().st_mtime)
@@ -460,6 +466,14 @@ def fetch_all(force: bool = False, start: str = DEFAULT_START, end: str = DEFAUL
                 except Exception as e:
                     errors.append(f"{name}: {str(e)[:200]}")
                 continue
+            # 外盘（伦敦金 / WTI / 标普）按美国时间收盘：北京时间白天拉到的「最后一天」是
+            # 还在交易的 K 线。增量只追加新日期 → 那根没收完的价被永久留在文件里。
+            # 2026-11-26 实测 7/14 起伦敦金 20 天、WTI 24 天与源头差 0.6%~9.7%，都落在当天
+            # 高低区间内 —— 就是盘中价。所以这几类每次回看最近 REFETCH_DAYS 天，用源头覆盖。
+            if kind in OVERSEAS_KINDS:
+                keep = existing[existing["date"] < existing["date"].max() - pd.Timedelta(days=REFETCH_DAYS)]
+                # 本地不足 7 天时保留第一行当锚点（下面的 ±15% 口径闸要拿它比）
+                existing = keep if len(keep) else existing.iloc[:1]
             last_date = existing["date"].max()
             next_date = last_date + pd.Timedelta(days=1)
             # 用 > 而不是 >=：已有至 10/22、最近交易日为 10/23 时 next_date == end，仍需请求 10/23
@@ -480,7 +494,8 @@ def fetch_all(force: bool = False, start: str = DEFAULT_START, end: str = DEFAUL
                     errors.append(f"{name}: 增量首值与已有末值偏离 {_jump:+.1%}，疑似净值/收盘价口径混用，已拒绝写入")
                     continue
                 combined = pd.concat([existing, df[["date", "close"]]], ignore_index=True)
-                combined = combined.drop_duplicates(subset="date").sort_values("date").reset_index(drop=True)
+                # keep="last"：回看重拉的那几天以源头为准（外盘没收盘的价要被收盘价覆盖）
+                combined = combined.drop_duplicates(subset="date", keep="last").sort_values("date").reset_index(drop=True)
                 combined.to_csv(path, index=False)
                 new_rows = len(combined) - len(existing)
                 ok[name] = (combined["date"].min(), combined["date"].max(), len(combined))
@@ -636,9 +651,15 @@ def _fetch_etf_price(code: str):
     return df.sort_values("date").reset_index(drop=True)
 
 
-def fetch_prices(force: bool = False):
-    """拉取所有资产的场内收盘价，写入 data/price_{name}.csv（独立于净值）。"""
+def fetch_prices(force: bool = False, end: str | None = None):
+    """拉取所有资产的场内收盘价，写入 data/price_{name}.csv（独立于净值）。
+
+    `end`（YYYYMMDD）：只写到这一天为止。盘中调用时传上一交易日 —— 新浪日线在交易时段
+    会带着今天这根**没收完的** K 线，增量又只追加 `date > last`，一旦写进去，收盘后也不会
+    被覆盖，「收盘价」就永远是上午某个时刻的价（2026-11-26 改成交易日每小时跑时补的闸）。
+    """
     ok, errors = {}, []
+    cap = pd.Timestamp(end) if end else None
     for name, code in _PRICE_SYMBOLS.items():
         path = DATA_DIR / f"price_{name}.csv"
         if path.exists() and not force:
@@ -647,6 +668,8 @@ def fetch_prices(force: bool = False):
             last = existing["date"].max()
             try:
                 df = _fetch_etf_price(code)
+                if cap is not None:
+                    df = df[df["date"] <= cap]
                 new = df[df["date"] > last]
                 if new.empty:
                     continue
@@ -659,6 +682,8 @@ def fetch_prices(force: bool = False):
         else:
             try:
                 df = _fetch_etf_price(code)
+                if cap is not None:
+                    df = df[df["date"] <= cap]
                 df.to_csv(path, index=False)
                 ok[name] = len(df)
             except Exception as e:

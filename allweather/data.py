@@ -29,6 +29,21 @@ def _load_optional(name: str) -> pd.Series | None:
     return df.set_index("date")["close"].sort_index()
 
 
+def clear_caches() -> None:
+    """丢掉行情 CSV 的进程内缓存 —— **数据更新后必须调一次**。
+
+    为什么需要它：`load_series` / `_load_optional` 是 `lru_cache(maxsize=32)`，键只有文件名，
+    文件改了缓存不会失效。常驻进程（uvicorn）里 `_live()` 虽然按 `data_ver()` 判断「数据变了
+    要重建面板」，重建时调的却还是这两个函数，拿回来的仍是进程第一次读到的那份 Series。
+
+    2026-11-24 实测：服务 11-23 13:45 启动（当时最新收盘 11-20），此后顶栏一直显示
+    「11/20 行情」，`/api/update` 的 asof 也停在 11-20，而直接 `pd.read_csv` 的
+    `/api/market/signals` 已经是 11-24。`_do_update()` 收尾和 `_live()` 重建前各调一次即可。
+    """
+    load_series.cache_clear()
+    _load_optional.cache_clear()
+
+
 def stitch_series(etf: pd.Series, proxy: pd.Series,
                   annual_deduct: float = 0.0) -> pd.Series:
     """ETF 上市前用 proxy，归一化对齐 + 安全扣减后拼接。

@@ -27,17 +27,16 @@ const asof = ref(''), running = ref(false), errors = ref([]), show = ref(false)
 // 不再本地写一份「几点算今天」的规则 —— 两份规则迟早对不上。
 const navExpected = ref(''), navHint = ref(''), auto = ref({})
 const hint = computed(() => navHint.value || '交易日 21:00 后陆续公布当日净值，QDII 晚一天')
-// 自动更新（后端守护线程，每交易日 21:35）：这里只把状态说清楚，不做任何判断
+// 自动更新（后端守护线程，整点跑）：这里只把状态说清楚，不做任何判断
 const autoTxt = computed(() => {
   const a = auto.value
   if (!a.at_time || a.at_time === 'off') return '自动更新已关闭'
-  const state = { ok: '成功', failed: '有失败项', running: '进行中' }[a.state] || ''
+  const state = { ok: '净值已齐', incomplete: '净值未齐', failed: '有失败项', running: '进行中' }[a.state] || ''
   const last = a.at ? `上次 ${a.at.slice(5)}${state ? '（' + state + '）' : ''}` : '还没跑过'
-  // 昨晚漏跑、今天凌晨补过：必须说出来。不然「上次」还停在更早的日期，用户会以为今天没数据。
-  const cu = a.catchup_today
-    ? `；今天 ${String(a.catchup_at || '').slice(11)} 补更新${{ ok: '完成', failed: '失败', running: '中' }[a.catchup_state] || ''}`
-    : ''
-  return `每交易日 ${a.at_time} 自动更新 · ${last}${cu}`
+  // 没拉齐就留到下一个整点接着拉，这句得说出来，不然「上次」看着像成功了
+  const gap = a.gap_n ? `；还缺 ${a.gap_n} 只，下个整点再拉` : ''
+  const when = a.at_time === '每小时' ? '交易日每小时' : `每交易日 ${a.at_time}`
+  return `${when}自动更新 · ${last}${gap}`
 })
 const title = computed(() => {
   if (running.value) return '正在拉取最新行情和净值'

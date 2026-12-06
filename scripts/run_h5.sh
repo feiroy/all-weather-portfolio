@@ -57,4 +57,10 @@ else
   fi
 fi
 
+# 服务自己负责定时拉数据（2026-11-26 用户定稿：定时归 H5 页面的服务管，不用系统级定时）：
+# 交易日（周末 + 法定节假日休市，见 allweather/tradecal.py）每个整点跑一次「更新数据」，
+# 跑完按「每只场外基金有没有拿到该有的那天净值」判成败，缺就下一个整点接着拉。
+# 默认已开，无需设置。想临时关掉：AW_AUTO_HOURS=off scripts/run_h5.sh
+# 想只跑某些点：AW_AUTO_HOURS=18-23 或 AW_AUTO_HOURS=8,21,22,23
+
 exec "$PY" -m uvicorn api.server:app --host "${HOST:-127.0.0.1}" --port "${PORT:-8600}"

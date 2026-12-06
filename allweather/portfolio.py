@@ -60,11 +60,13 @@ class Portfolio:
         self.acct = acct or {}
         self.holdings = ({s: HG._norm_slot(v) for s, v in self.acct["holdings"].items()}
                          if self.acct.get("holdings") else HG._default_holdings())
-        self.trades = list(self.acct.get("trades") or [])
         self.panel = HG.nav_panel(self.holdings)
         self._navcache: dict[str, pd.Series] = {}
         self._rawcache: dict[str, pd.DatetimeIndex] = {}
         self._priceraw: dict[str, pd.DatetimeIndex] = {}
+        # 场外买入的份额要按成交日净值重算（见 _fix_otc_buy_nav）—— 必须在重放、
+        # held_on、卖出手数校验之前统一改好，否则同一笔买入在每个地方份额不一样。
+        self.trades = self._fix_otc_buy_nav(list(self.acct.get("trades") or []))
         self.first_trade: dict[str, pd.Timestamp] = {}
         for t in self.trades:
             if t.get("side") not in ("买入", "卖出"):
@@ -214,6 +216,60 @@ class Portfolio:
         sub = col.loc[:pd.Timestamp(day)]
         return float(sub.iloc[-1]) if len(sub) else None
 
+    def nav_exact(self, code: str, day) -> float | None:
+        """那天**真的公布过**的净值；没公布就返回 None（`nav_on` 会往前 ffill 到上一份）。
+
+        场外买入的份额必须按成交日净值算，而 `nav_on` 在净值没出时会悄悄拿上一交易日的
+        净值顶上 —— 11/16 买入只能拿到 11/13 的 1.8157（实际 11/16 是 1.8129），
+        份额少算 52 份、007467 多算 110 份，一直错到 2026-12-01 与东财对账才发现。
+        这个函数用来区分「这是当天的净值」和「这是 ffilled 出来的旧净值」。
+        """
+        d = pd.Timestamp(day)
+        raw = self.raw_dates(code)
+        if not len(raw) or d not in raw:
+            return None
+        col = self.nav(code)
+        if d in col.index:
+            v = float(col.loc[d])
+            return v if v > 0 else None
+        return self.nav_on(code, d)
+
+    def nav_date_on(self, code: str, day) -> pd.Timestamp | None:
+        """`nav_on(code, day)` 那个数**实际是哪一天**的净值。
+
+        记账页要把它显示出来：11/16 买入时页面拿到的净值其实是 11/13 的，
+        只写「净值 1.8157」看不出这是旧值，用户就照着记了（2026-12-01 对账才发现）。
+        """
+        raw = self.raw_dates(code)
+        if not len(raw):
+            return None
+        sub = raw[raw <= pd.Timestamp(day)]
+        return sub[-1] if len(sub) else None
+
+    def _fix_otc_buy_nav(self, trades: list[dict]) -> list[dict]:
+        """场外买入：份额按**成交日公布的净值**重算，金额不动。
+
+        起因（2026-12-01 与东方财富对账）：11/16 买入，那天净值 21:00 后才公布，记账页
+        只能拿到 ffill 出来的 11/13 旧净值 —— 161119 记 1.8157（实际 1.8129）少 52 份，
+        007467 记 1.6528（实际 1.6801）多 110 份，账户累计虚高 87 元，其中 007467 的
+        −163.50 亏损被算成了 +18.99。
+
+        净值还没出时保持记录值，等它公布后下一次加载自动纠正（自愈，不依赖前端）。
+        场内不处理：那边的「nav」本来就是真实成交价，收盘价跟它无关。
+        """
+        out = []
+        for t in trades:
+            t = dict(t)
+            code = str(t.get("code") or "")
+            sh, px = float(t.get("shares") or 0), float(t.get("nav") or 0)
+            if t.get("side") == "买入" and code and sh > 0 and px > 0 and self._is_otc(code):
+                real = self.nav_exact(code, t.get("date"))
+                if real and abs(real - px) > 1e-9:
+                    t["shares"] = sh * px / real     # 金额 sh*px 不变，只换净值
+                    t["nav"] = real
+            out.append(t)
+        return out
+
     def px_on(self, code: str, day) -> float | None:
         """某个交易日的**估值价**：场内取当日收盘市价，场外取净值。
 
@@ -310,6 +366,7 @@ class Portfolio:
         self.by_day = {}          # 日期 → {代码: (收益元, 收益率%, 状态, 动作)}（收益日历点开某天用）
         for d in idx:
             flow: dict[str, float] = {}
+            bought: dict[str, list] = {}   # 代码 → [当日买入份额, 当日买入金额]（仅场外建仓当日按成交价估值）
             for t in buckets.get(d, []):
                 code = str(t.get("code", "") or "")
                 sh = float(t.get("shares", 0) or 0)
@@ -319,6 +376,8 @@ class Portfolio:
                 if side == "买入" and code and sh > 0:
                     if px <= 0:
                         px = self.nav_on(code, d) or 0
+                    # 场外份额已在 __init__ 的 _fix_otc_buy_nav 里按成交日净值改好，
+                    # 这里拿到的就是「金额 / 成交日净值」，不用再算一遍。
                     # 买入 = 往组合里投钱（账户不经手现金），本金随之增加
                     amt = sh * px + fee
                     units += amt / (last_nav if last_nav > 0 else 1.0)
@@ -326,6 +385,9 @@ class Portfolio:
                     prev = pos.get(code, 0.0)
                     cost[code] = ((prev * cost.get(code, 0.0) + amt) / (prev + sh)) if (prev + sh) > 0 else px
                     pos[code] = prev + sh
+                    b = bought.setdefault(code, [0.0, 0.0])
+                    b[0] += sh
+                    b[1] += amt - fee        # 只算买入价那部分，手续费不进估值基准
                 elif side == "卖出" and code and sh > 0:
                     if px <= 0:
                         px = self.nav_on(code, d) or 0
@@ -345,7 +407,19 @@ class Portfolio:
             cur_mv: dict[str, float] = {}
             for c, sh in pos.items():
                 v = self.px_now(c, self.nav(c))[0] if is_last else self.px_on(c, d)
-                if v:
+                if not v:
+                    continue
+                # 只有**场外**买入当天不承担涨跌：成交价就是当日净值（T 日净值），
+                # 当天收益 = −手续费。之前 11/16 那天凭空记 −205.60，一半是因为场外
+                # 用了 11/13 的旧净值当成交价，换了净值就没了。
+                # **场内不能这么干**（2026-12-02 用户：「场内买的时候是当天的市价，当天
+                # 就有收益，不要改错了」）：ETF 是按盘中市价成交的，当天收盘价与成交价
+                # 的差就是真实盈亏，照常按收盘价估值（下面 sh * v 那条路）。
+                b = bought.get(c) if self._is_otc(c) else None
+                if b and b[0] > 0:
+                    bsh = min(float(b[0]), sh)
+                    cur_mv[c] = float(b[1]) * (bsh / float(b[0])) + (sh - bsh) * v
+                else:
                     cur_mv[c] = sh * v
             mv = sum(cur_mv.values())
             day = {}
@@ -655,20 +729,35 @@ class Portfolio:
                 "liq": bool(it.get("liq")), "note": it.get("note", "")}
 
     def month_curve(self) -> dict:
-        """近一个月：起点记 0 的累计收益率(%) 与收益额（app.py::_head_month_curve_html 同口径）。"""
+        """资产首页那条收益走势：**累计持有收益**（不归零），末点 = 头卡 pnl / pnl_pct。
+
+        2026-12-02 用户：「这个曲线现在看来不合适了，起点当成 0」。原来把窗口首日
+        归一化成 0%，读数只是「这段时间涨了多少」；窗口首日恰好是建仓当天时（新账户
+        不足一个月，i0 被压到 0），那天已经亏了 296 元，曲线却从 0.0000% 起，
+        于是「近一月 +735 元」和头卡「持有收益 +439 元」永远差一个起点亏损。
+        现在改为逐日累计口径：
+        - ret   = 当日累计持有收益率(%) = pnl / 当日累计本金（invested）
+        - money = 当日累计持有收益（元）
+        末点与 `summary()` 的 pnl_pct / pnl 同值；起点不做任何归一化。
+        """
         d = self.daily
         if len(d) < 2:
-            return {"dates": [], "ret": [], "money": []}
+            return {"dates": [], "ret": [], "money": [], "full": False, "since": ""}
         # 今天一条真实数据都没出时，最后一行只是昨天的复制，别画成「今天走平」
         if len(d) > 2 and self.summary().get("today_state") == "待更新":
             d = d.iloc[:-1]
-        nav, pnl = d["nav"].astype(float), d["pnl"].astype(float)
-        i0 = int(nav.index.searchsorted(nav.index[-1] - pd.DateOffset(months=1), side="right")) - 1
-        i0 = max(0, min(i0, len(nav) - 2))
-        seg, ps = nav.iloc[i0:], pnl.iloc[i0:]
-        return {"dates": [f"{x:%Y-%m-%d}" for x in seg.index],
-                "ret": [round((float(v) / float(seg.iloc[0]) - 1) * 100, 4) for v in seg],
-                "money": [round(float(v - ps.iloc[0]), 2) for v in ps]}
+        pnl, inv = d["pnl"].astype(float), d["invested"].astype(float)
+        i0 = int(pnl.index.searchsorted(pnl.index[-1] - pd.DateOffset(months=1), side="right")) - 1
+        i0 = max(0, min(i0, len(pnl) - 2))
+        seg_p, seg_i = pnl.iloc[i0:], inv.iloc[i0:]
+        dates = [f"{x:%Y-%m-%d}" for x in seg_p.index]
+        return {"dates": dates,
+                # 本金为 0 的那天（窗口内才建仓）没有收益率可言，写 0 也不撒谎：pnl 同为 0
+                "ret": [round(float(p) / float(i) * 100 if i > 0 else 0.0, 4)
+                        for p, i in zip(seg_p, seg_i)],
+                "money": [round(float(p), 2) for p in seg_p],
+                # 窗口起点就是账户第一条净值 = 建仓以来（不足一个月），前端据此写标题
+                "full": i0 == 0, "since": dates[0] if dates else ""}
 
     def summary(self) -> dict:
         p = self.plan

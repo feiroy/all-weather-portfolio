@@ -40,7 +40,7 @@ sys.path.insert(0, str(ROOT / "streamlit_app"))
 from allweather import accounts as AC  # noqa: E402
 from allweather import holdings as HG  # noqa: E402
 from allweather import strategies as ST  # noqa: E402
-from allweather.chart_html import pnl_chart_html, trend_chart_data, trend_chart_html  # noqa: E402
+from allweather.chart_html import pnl_chart_html, trend_chart_data, trend_chart_html, trend_sma  # noqa: E402
 from allweather.config import DATA_DIR, ETF_META, STRATEGY_PARAMS  # noqa: E402,F401
 from allweather.portfolio import Portfolio, close_trade_idx  # noqa: E402
 from allweather.sim_account import fund_pnl  # noqa: E402
@@ -103,8 +103,12 @@ def _live() -> dict:
     ver = _data_ver()
     with _LOCK:
         if _W.get("ver") != ver:
-            from allweather.data import load_panel
+            from allweather.data import clear_caches, load_panel
             from allweather.pipeline import live_target_weights
+
+            # 先清行情 CSV 的进程内缓存再重建：`load_series` 是 lru_cache，键只有文件名，
+            # 文件更新后不会自己失效，不清就永远拿进程启动那天的面板（顶栏「11/20 行情」）。
+            clear_caches()
             panel = load_panel(end=pd.Timestamp.today().strftime("%Y-%m-%d"))
             ws = {k: live_target_weights(k, panel) for k in KEYS}
             _W.clear()
@@ -392,7 +396,10 @@ async def holding(request, aid, P, a):
     # 净值末端停在哪天：场外基金的缓存没人拉就一直停着，面板 ffill 之后是一条直线，
     # 看着像「净值没了」。落后的顺手在后台补一次，前端据此提示一句。
     nav_last, nav_stale = HG.nav_freshness(code)
+    from allweather.pipeline import holding_indicator
+    trend = holding_indicator(a, code)
     return J({"account": _acct_info(aid, a), "holding": _hj(h),
+              "trend": trend,
               # asof 是「今日收益那一格到底属于哪一天」：h.day 取自 by_day[P.last]，
               # 而 nav_last 是这只基金自己的净值末端（可能更早）。标签必须用 asof 才对得上数字。
               "asof": f"{P.last:%Y-%m-%d}",
@@ -569,6 +576,11 @@ async def holding_chart(request, aid, P, a):
     if it is None:
         return HTMLResponse(_frame_notice("这只基金不在当前账户里。"))
     unit = P.holding(it).get("unit") or HG.default_unit(code)
+    # 策略窗口只从当前账户跟随的策略定义反读；没配过滤的选基基金也画 SMA30 作参考。
+    from allweather.pipeline import holding_indicator
+    indicator = holding_indicator(a, code)
+    trend_window = indicator["window"]
+    indicator_label = indicator["label"]
     # 画图用「只有真净值」的序列：面板 ffill 出来的今天不是今天的数据，
     # 画上去就是把昨天复制成今天（2026-11-18 用户要求）
     nv = P.nav_published(code)
@@ -609,7 +621,9 @@ async def holding_chart(request, aid, P, a):
         if len(px) < 2:
             return HTMLResponse(_frame_notice(
                 "这只基金没有场内市价历史（场外按净值成交），看「净值走势」就行。"))
-        hist = trend_chart_data(px)
+        hist = trend_chart_data(
+            px, indicator=trend_sma(px, trend_window),
+            indicator_label=indicator_label)
         d = hist["日"]
         inner = trend_chart_html(d["labels"], d["prices"], d["windows"]["近1月"]["count"],
                                  rets=d["rets"], histories=hist, trades=trades,
@@ -618,7 +632,11 @@ async def holding_chart(request, aid, P, a):
         return HTMLResponse(_frame_doc(inner, 700))
     if len(nv) < 2:
         return HTMLResponse(_frame_notice("这只基金还没有净值数据，拉取后才有走势图。"))
-    hist = trend_chart_data(nv)
+    # 策略用净值收益序列做信号；面板中用于估值的 ffill 交易日也参与均线窗口，
+    # 画点时再由 trend_chart_data 对齐到真实公布净值，不能拿月末聚合后的点重新算 N 期。
+    hist = trend_chart_data(
+        nv, indicator=trend_sma(P.nav(code), trend_window),
+        indicator_label=indicator_label)
     d = hist["日"]
     inner = trend_chart_html(d["labels"], d["prices"], d["windows"]["近1月"]["count"],
                              rets=d["rets"], histories=hist, trades=trades,
@@ -639,8 +657,14 @@ async def nav_on(request, aid, P, a):
     held = P.held_on(code, day) if skip is None else _held_skip(a, code, day, int(skip))
     # hold_days：记账页按它查赎回费阶梯（不传就只能按最长档估，页面上不准）
     hd = _hold_days(a, code, day, None if skip is None else int(skip))
+    # nav_date / nav_stale：这个净值到底是哪天的。场外当天净值 21:00 后才公布，
+    # 记账页拿到的常常是上一交易日的旧值（ffill）；不标出来，用户就会拿 11/13 的
+    # 净值记 11/16 的买入，份额永久算错（2026-12-01 与东财对账后补的）。
+    nd = P.nav_date_on(code, day)
+    stale = bool(nd is not None and nd.normalize() != pd.Timestamp(day).normalize())
     return J({"code": code, "date": day, "nav": _r(P.nav_on(code, day), 4), "held": _r(held, 4),
-              "hold_days": hd})
+              "hold_days": hd, "nav_date": f"{nd:%Y-%m-%d}" if nd is not None else None,
+              "nav_stale": stale})
 
 
 def _held_skip(a, code, day, skip):
@@ -680,8 +704,21 @@ def _trade_strategy(b: dict, a: dict, skip: int | None = None) -> str:
     return str(a.get("strategy") or "")
 
 
+def _trade_lot(a: dict, code: str) -> int:
+    """这个标的的最小交易单位，只认「我的持仓」里的配置（场内默认 100 股、场外 1 份）。
+
+    不在配置里的标的不猜：161119 这种 LOF 场内外都能买，按代码首字母猜会把
+    场外份额错当成 100 股一手（2026-11-23）。没配置就返回 1，等于不做整手校验。
+    """
+    _, meta = HG.fund_meta(a.get("holdings") or {}, code)
+    try:
+        return max(1, int((meta or {}).get("lot") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
 def _trade_from_body(b: dict, a: dict, skip: int | None = None) -> dict:
-    """记一笔 / 改一笔的校验，与 Streamlit 版同：金额、单价 > 0，卖出不超过当时持有。"""
+    """记一笔 / 改一笔的校验：金额、单价 > 0，卖出不超过当时持有，场内必须整手。"""
     side, code, slot = b.get("side"), str(b.get("code") or ""), str(b.get("slot") or "")
     day = str(b.get("date") or "")[:10]
     amount, nav = float(b.get("amount") or 0), float(b.get("nav") or 0)
@@ -697,15 +734,44 @@ def _trade_from_body(b: dict, a: dict, skip: int | None = None) -> dict:
         raise ValueError("金额要大于 0")
     if nav <= 0:
         raise ValueError("单价要大于 0 —— 换一天或手工填那天的成交净值")
-    if fee is None:
+    fee_auto = fee is None
+    if fee_auto:
         from allweather import fees as FEES
         fee = FEES.buy_fee(code, amount) if side == "买入" else FEES.sell_fee(code, amount, _hold_days(a, code, day))
     shares = (amount - fee) / nav if side == "买入" else (amount + fee) / nav
+    # 场内只能整手成交，台账份额必须落回整手网格。原来只在前端拦（Record.vue），
+    # 直接调接口 / 老版本前端还会写进 199.8 股这种交易所买不到的数 —— 模拟账户 511130
+    # 就是这么来的：按「成交 22,038 + 佣金 22」记账，后端把 22,038 当含费金额，
+    # 扣 22 再除价 = 199.8003 股（2026-11-16，2026-11-23 修）。
+    lot = _trade_lot(a, code)
+    tol = max(1e-6, lot * 0.01)          # 金额只保留到分，除完价会有 1e-5 级的误差
+    held = None
     if side == "卖出":
         held = _held_skip(a, code, day, -1 if skip is None else skip)
-        if shares > held + 1e-6:
-            raise ValueError(f"卖不了这么多：到 {day} 只持有 {held:,.2f}，这次要卖 {shares:,.2f}。"
+        if shares > held + tol:
+            raise ValueError(f"卖不了这么多：到 {day} 只持有 {held:,.4f}，这次要卖 {shares:,.4f}。"
                              "改小金额，或先补录这笔之前漏记的买入。")
+    if lot > 1:
+        if side == "卖出" and held is not None and shares >= held - tol:
+            qty = float(held)          # 清仓：允许一次卖光（历史上的非整手持仓也要卖得掉）
+        else:
+            # 买入：零头不到一成手就补成整手（手续费把份额摊薄的典型情形，
+            #   22,038 折出 199.8 股，本意就是 200 股）；差得多则向下取整，不替用户多花钱。
+            # 卖出：一律向下取整，不卖超过自己要卖的量。
+            n = shares / lot + (0.1 if side == "买入" else 0.0)
+            qty = float(int(n + 1e-9) * lot)
+            if qty <= 0:
+                if side == "买入":
+                    raise ValueError(f"不足一手：{lot} 股一手 ≈ ¥{lot * nav:,.0f}，这笔金额买不到一手")
+                raise ValueError(f"卖出也要整手：一手 {lot} 股 ≈ ¥{lot * nav:,.0f}；"
+                                 "想卖光就按全部份额卖")
+        if abs(qty - shares) > 1e-9:
+            if fee_auto:
+                from allweather import fees as FEES
+                notional = qty * nav
+                fee = (FEES.buy_fee(code, notional) if side == "买入"
+                       else FEES.sell_fee(code, notional, _hold_days(a, code, day)))
+            shares = qty
     return {"date": day, "side": side, "slot": slot, "code": code, "shares": round(shares, 4), "nav": nav, "fee": fee,
             "strategy": _trade_strategy(b, a, skip)}
 
@@ -1511,6 +1577,23 @@ _UPD = {"running": False, "errors": [], "finished": 0.0, "started": 0.0}
 UPD_TIMEOUT = 15 * 60
 
 
+def _fund_codes() -> list[str]:
+    """账户里出现过的全部基金代码（交易记录 + 当前持仓），排序去重。
+
+    `_refresh_fund_nav`（拉）和 `_nav_gap`（查缺口）必须用同一份名单，否则会出现
+    「拉的时候跳过了、算缺口的时候又算进去」这种永远补不平的情况（2026-11-26）。
+    """
+    codes: set[str] = set()
+    for rec in AC.list_accounts():
+        a = AC.load(rec["id"]) or {}
+        codes |= {str(t.get("code") or "") for t in (a.get("trades") or [])}
+        try:
+            codes |= set(HG.all_codes(a.get("holdings") or {}))
+        except Exception:  # noqa: BLE001  配置坏了不影响别的账户
+            pass
+    return sorted(c for c in codes if c)
+
+
 def _refresh_fund_nav() -> list[str]:
     """把账户里**场外**基金的净值缓存补到最新 —— 「更新数据」按钮的另一半。
 
@@ -1522,16 +1605,8 @@ def _refresh_fund_nav() -> list[str]:
         import fund_lookup as FL
     except Exception:  # noqa: BLE001
         return []
-    codes: set[str] = set()
-    for rec in AC.list_accounts():
-        a = AC.load(rec["id"]) or {}
-        codes |= {str(t.get("code") or "") for t in (a.get("trades") or [])}
-        try:
-            codes |= set(HG.all_codes(a.get("holdings") or {}))
-        except Exception:  # noqa: BLE001  配置坏了不影响别的账户
-            pass
     out, stuck = [], []
-    for code in sorted(codes - {""}):
+    for code in _fund_codes():
         if HG.nav_detail_series(code) is not None:      # 项目自带明细，归 update_nav_detail 管
             continue
         try:
@@ -1579,8 +1654,14 @@ def _do_update():
     try:
         from allweather.fetch import fetch_all, fetch_prices, update_nav_detail
         from allweather import valuation as V
-        _ok, e1, _u = fetch_all(force=False, end=pd.Timestamp.today().strftime("%Y%m%d"))
-        _pok, e2 = fetch_prices()
+        # 日线只写到「已收盘」的那天：交易日 15:30 前今天的 K 线还没收完，写进去就再也不会被
+        # 覆盖（增量只追加新日期）。改成交易日每小时自动跑之后，盘中那几次必须挡住（2026-11-26）
+        from allweather import tradecal as TC
+        _now = pd.Timestamp.now()
+        _bar_end = (_now.normalize() if (not TC.is_trading_day(_now) or f"{_now:%H:%M}" >= "15:30")
+                    else TC.prev_trading_day(_now)).strftime("%Y%m%d")
+        _ok, e1, _u = fetch_all(force=False, end=_bar_end)
+        _pok, e2 = fetch_prices(end=_bar_end)
         _m, e3 = update_nav_detail()
         _vm, e4 = V.update_all()
         # 申购状态表（场内 / 场外计费、QDII 限购）和费率也挂在这个按钮上：用户只在网页操作，不跑命令。
@@ -1595,6 +1676,12 @@ def _do_update():
             e5 = [f"申购状态 / 费率没更新上：{str(e)[:120]}（不影响行情，下次再点一次）"]
         # 场外基金净值：上面四步都不碰它，单独一步补
         e6 = _refresh_fund_nav()
+        # 交易日历（判「今天开不开市」用）：缓存已覆盖到 30 天后就不联网，一年真请求一两次
+        try:
+            from allweather import tradecal as TC
+            e6 = e6 + TC.refresh()
+        except Exception as e:  # noqa: BLE001
+            e6 = e6 + [f"交易日历没更新上：{str(e)[:100]}"]
         # 现价 / 最新净值快照：页面读价**只认这份文件**，所以它必须是按钮的一部分。
         # 放在行情 CSV 更新之后：折溢价要用「同一交易日的收盘价 vs 同日净值」，
         # 先存快照再更新 CSV，等于拿昨天的价去配今天的净值。
@@ -1630,6 +1717,13 @@ def _do_update():
             _mc_ok, e10 = MC.update()
         except Exception as e:  # noqa: BLE001
             e10 = [f"宏观数据没更新上：{str(e)[:120]}（不影响行情，下次再点一次）"]
+        # CSV 都落盘了：清掉 `load_series` 的进程内缓存，否则本进程读到的还是更新前那份
+        # （顶栏日期不动、回测/权重全用旧面板）。放在最外层 try 里，清缓存失败不该算更新失败。
+        try:
+            from allweather.data import clear_caches
+            clear_caches()
+        except Exception as e:  # noqa: BLE001
+            print(f"[update] 行情缓存没清掉：{type(e).__name__}: {e}")
         _UPD["errors"] = list(e1) + list(e2) + list(e3) + list(e4) + e5 + e6 + e7 + e8 + e9 + e10
     except Exception as e:  # noqa: BLE001
         _UPD["errors"] = [f"更新失败：{str(e)[:160]}"]
@@ -1637,15 +1731,25 @@ def _do_update():
         _UPD["running"], _UPD["finished"] = False, time.time()
 
 
-# ------------------------------------------------------------------ 自动更新（每个交易日 21:35）
-# 为什么是 21:35：场外净值 21:00 后才陆续公布，20:30~22:00 是高峰；21:35 时普通基金
-# 基本齐了，晚出的到第二天补（或用户手动点）。**只判断工作日、不判节假日** —— 与
-# `fund_lookup.expected_nav_date` 同一口径：节假日白跑一次只是「拉不到新数据」，
-# `_do_update` 本身幂等，代价是几次 HTTP，比引一张节假日表可靠。
-AUTO_AT = os.environ.get("AW_AUTO_UPDATE_AT", "21:35").strip()   # 设 off 关闭
-# 0 点后的补更新：只补「昨晚没跑成」的那次（用户 2026-11-19 反馈过 0 点后还看旧数）
-AUTO_CATCHUP = os.environ.get("AW_AUTO_CATCHUP_AT", "00:10").strip()   # 设 off 关闭
+# ------------------------------------------------------------------ 自动更新（H5 内，每小时一次）
+# 2026-11-26 用户定稿两句：
+#   「把这个更新数据方式还按原来的在 h5 网页里，小时级更新，并且没拉到今天的数据，就不算
+#    拉成功，下次拉取接着拉」
+#   「可以改成每小时定时拉数据吗，除了节假日不拉数据之外，其他每小时定时拉数据」
+# 所以：交易日（`allweather.tradecal`，周末 + 法定节假日休市）0~23 点每个整点跑一次
+# `_do_update`，跟手动点「更新数据」是同一个函数；休市日一次都不跑。
+#
+# **成功的定义只有一个**：`_nav_gap()` 为空，即每只场外基金的缓存末日都到了「该有的那天」
+# （`fund_lookup.nav_target`）。`_do_update` 没报错**不算**成功——`fetch_fund` 拿到昨天的数据
+# 也返回 True，2026-11-25 三只「天天待公布」就是这么来的。缺就下一个整点接着拉。
+#
+# 休市日不跑会不会漏：节前最后一个交易日当晚没公布的，节后第一个交易日 0 点那趟补上；
+# 休市那几天本来也没有新净值。
+AUTO_HOURS = os.environ.get("AW_AUTO_HOURS", "0-23").strip()   # 设 off 关闭；可写 8,18-23
 AUTO_LOG = DATA_DIR / "auto_update.json"
+# 每趟一行、只追加不覆盖：`AUTO_LOG` 只存最后一次，问「今天跑了几趟、哪趟缺几只」时
+# 只能去翻服务 stdout，而那个文件在临时目录、重启就换名字（2026-11-26 排查踩过）。
+AUTO_HIST = DATA_DIR / "auto_update.log"
 
 
 def _auto_load() -> dict:
@@ -1662,64 +1766,131 @@ def _auto_save(rec: dict) -> None:
         print(f"[auto] 状态没写成：{e}")
 
 
-def _auto_due(now: pd.Timestamp) -> bool:
-    """现在该不该自动跑：开关打开 + 工作日 + 过了点数 + 今天还没跑过。"""
-    if not AUTO_AT or AUTO_AT.lower() in ("off", "0", "no", "false"):
-        return False
-    if now.weekday() >= 5:                      # 周六周日：没有新净值
-        return False
-    if f"{now:%H:%M}" < AUTO_AT:
-        return False
-    return _auto_load().get("last") != f"{now:%Y-%m-%d}"
+def _auto_hours() -> set[int]:
+    """`AW_AUTO_HOURS` 解析成小时集合；off / 空 → 空集（等于关掉定时）。"""
+    if not AUTO_HOURS or AUTO_HOURS.lower() in ("off", "0", "no", "false"):
+        return set()
+    out: set[int] = set()
+    for part in AUTO_HOURS.replace(" ", "").split(","):
+        if not part:
+            continue
+        if "-" in part:                          # 写成 18-23 也可以
+            a, b = part.split("-", 1)
+            out |= set(range(int(a), int(b) + 1))
+        else:
+            out.add(int(part))
+    return out
 
 
-def _auto_catchup_due(now: pd.Timestamp) -> bool:
-    """过了 0 点补一次：**只在昨晚那次没跑成时才补**（服务关了 / 抛异常）。
+def _hours_label() -> str:
+    """把 `AUTO_HOURS` 说成人话：{8,18,19,20,21,22,23} → 「08/18~23 点」，关掉时是 off。"""
+    hours = sorted(_auto_hours())
+    if not hours:
+        return "off"
+    if hours == list(range(24)):
+        return "每小时"
+    parts, start, prev = [], hours[0], hours[0]
+    for h in hours[1:] + [None]:
+        if h is not None and h == prev + 1:
+            prev = h
+            continue
+        parts.append(f"{start:02d}" if start == prev else f"{start:02d}~{prev:02d}")
+        if h is not None:
+            start = prev = h
+    return "/".join(parts) + " 点"
 
-    2026-11-19 用户：「每天过 0 点以后点开不应该还展示昨天的结果，有办法强制定时刷新吗」。
-    21:35 那次正常跑过的话，0 点后的数据本来就是最新（前一交易日净值已经落盘），
-    再跑一遍纯属浪费；真正会「过 0 点还全是旧数」的场景只有一个 —— 昨晚那次没跑成。
 
-    判据不能用「今天还没跑过」：那会在每天 0 点后把已经成功的更新再跑一遍。
+def _auto_slot(now: pd.Timestamp) -> str:
+    """「哪一天的几点」——同一小时只跑一次，下一个小时是新槽位，自然接着拉。"""
+    return f"{now:%Y-%m-%d %H}"
+
+
+def _nav_gap(now: pd.Timestamp | None = None) -> list[str]:
+    """场外基金里，缓存末日还不到「该有的那天」的代码。
+
+    「该有的那天」= `fund_lookup.nav_target`：工作日 21 点后算当天，之前算上一个工作日；
+    QDII 再往前推一个交易日。所以 18 点跑不会因为「今天还没公布」被误判成失败，21 点后
+    没拿到今天就算缺，原油这类 T+1 的拿到昨天就算齐。
+
+    这是**唯一**的成功判据：不看 `_do_update` 的 errors（`fetch_fund` 拿到昨天的数据也
+    返回 True）、不看账户 `asof`、不看文件 mtime。
     """
-    if not AUTO_CATCHUP or AUTO_CATCHUP.lower() in ("off", "0", "no", "false"):
-        return False
-    if f"{now:%H:%M}" < AUTO_CATCHUP:
-        return False
-    y = now.normalize() - pd.Timedelta(days=1)
-    if y.weekday() >= 5:                 # 昨天是周末，本来就没有可补的更新
-        return False
-    rec = _auto_load()
-    if rec.get("catchup") == f"{now:%Y-%m-%d}":      # 今天凌晨已经补过，别循环
-        return False
-    done = rec.get("last") == f"{y:%Y-%m-%d}" and rec.get("state") == "ok"
-    return not done
+    try:
+        import fund_lookup as FL
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for code in _fund_codes():
+        if HG.nav_detail_series(code) is not None:      # 场内归 nav_detail，不在此列
+            continue
+        d = FL.load_cached(code)
+        # 逐只取目标日：QDII 晚一天（`FL.nav_lag`），不扣的话原油这类永远「未齐」
+        if d is None or d.empty or d.index[-1] < FL.nav_target(code, now):
+            out.append(code)
+    return out
 
 
-def _auto_run(now: pd.Timestamp, kind: str) -> None:
-    """跑一次更新。kind='scheduled'（21:35 正点）/ 'catchup'（0 点后补昨晚）。"""
-    day, at = f"{now:%Y-%m-%d}", f"{now:%Y-%m-%d %H:%M}"
-    if kind == "scheduled":
-        rec = {"last": day, "at": at, "state": "running"}
-    else:
-        # 补跑**绝不能动 last**：它记的是「哪天的正点更新完成了」。改成今天的话，
-        # 今晚 21:35 的 `_auto_due` 会以为今天已经跑过，于是跳过当天更新。
-        rec = {**_auto_load(), "catchup": day, "catchup_at": at, "catchup_state": "running"}
-    # 先落盘再跑：万一进程在中途被杀，也不会醒来又跑一遍
-    _auto_save(rec)
+def _auto_due(now: pd.Timestamp) -> bool:
+    """现在该不该跑：开关打开 + 交易日 + 当前小时在名单里 + 这个小时还没跑过。"""
+    hours = _auto_hours()
+    if now.hour not in hours:                    # 空集合时 `not in` 恒真 → 直接关掉
+        return False
+    from allweather import tradecal as TC
+    if not TC.is_trading_day(now):               # 周末 + 法定节假日：不开市，不拉
+        return False
+    return _auto_load().get("slot") != _auto_slot(now)
+
+
+def _nav_target_label(now: pd.Timestamp) -> str:
+    """日志里「齐到哪一天」：境内基金到 `expected_nav_date`，QDII 只要求前一交易日。
+
+    2026-11-26 用户：只写「净值已齐」看不出齐到哪天 —— 基准在 21 点换日（之前算上一个
+    交易日、之后算当天），于是 20:00「已齐」和 21:00「缺 4 只」读起来像数据丢了。
+    多个基准并存时（有 QDII）把较松的那个也标出来，免得把 11-25 说成 11-26。
+    """
+    try:
+        targets = {FL.nav_target(c, now) for c in _fund_codes()}
+    except Exception:  # noqa: BLE001  日期取不到不影响更新结论
+        return "?"
+    if not targets:
+        return "?"
+    hi, lo = max(targets), min(targets)
+    return f"{hi:%m-%d}" if hi == lo else f"{hi:%m-%d}（QDII {lo:%m-%d}）"
+
+
+def _auto_run(now: pd.Timestamp) -> None:
+    """跑一次，按「有没有拿到该有的净值」定成败；缺就留给下一个整点接着拉。"""
+    slot, at = _auto_slot(now), f"{now:%Y-%m-%d %H:%M}"
+    # 先落盘再跑：万一进程在中途被杀，也不会醒来又跑同一个小时
+    _auto_save({**_auto_load(), "slot": slot, "at": at, "state": "running"})
     _UPD.update(running=True, errors=[], started=time.time())
-    _do_update()                                 # 内部 finally 会复位 running
-    errs = _UPD.get("errors") or []
-    if kind == "scheduled":
-        _auto_save({"last": day, "at": at, "state": "failed" if errs else "ok", "errors": errs[:6]})
-        print(f"[auto] {at} 自动更新{('失败 ' + str(len(errs)) + ' 项') if errs else '完成'}")
-    else:
-        _auto_save({**rec, "catchup_state": "failed" if errs else "ok", "catchup_errors": errs[:6]})
-        print(f"[auto] {at} 补更新昨晚漏掉的那次{('失败 ' + str(len(errs)) + ' 项') if errs else '完成'}")
+    # 放到子线程里跑、最多等 UPD_TIMEOUT：接口不回包时 _do_update 会永久卡住，
+    # 直接调用的话定时线程跟着卡死，之后每个整点都不会再跑（看门狗只在 /api/update 里复位标志）
+    t = threading.Thread(target=_do_update, daemon=True, name="aw-auto-run")
+    t.start()
+    t.join(UPD_TIMEOUT)
+    if t.is_alive():
+        _UPD.update(running=False, finished=time.time(),
+                    errors=[f"自动更新超过 {UPD_TIMEOUT // 60} 分钟没结束，已放弃这一趟（下个整点再拉）"])
+    errs = [e for e in (_UPD.get("errors") or []) if e]
+    gap = _nav_gap(now)
+    tgt = _nav_target_label(now)
+    state = "failed" if errs else ("incomplete" if gap else "ok")
+    _auto_save({**_auto_load(), "slot": slot, "at": at, "state": state,
+                "errors": errs[:6], "gap": gap[:8], "gap_n": len(gap), "target": tgt})
+    tail = (f"缺 {len(gap)} 只（{', '.join(gap[:4])}）· 应至 {tgt}" if gap
+            else f"净值已齐 · 至 {tgt}")
+    line = f"[auto] {at} 整点更新：{state}，{tail}" + (f"，{len(errs)} 条提示" if errs else "")
+    print(line)
+    try:
+        with AUTO_HIST.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except Exception as e:  # noqa: BLE001  写不进历史日志不影响更新本身
+        print(f"[auto] 历史日志没写成：{type(e).__name__}: {e}")
 
 
 def _auto_tick(now: pd.Timestamp | None = None) -> None:
-    """守护线程每 60 秒问一次：正点到点、而且没人正在更新，就自己跑一次。
+    """守护线程每 60 秒问一次：到点、这个小时还没跑、也没人在更新，就跑一次。
 
     `now` 只为测试注入（真实调用不带参数，取当前时间）。
     """
@@ -1727,9 +1898,7 @@ def _auto_tick(now: pd.Timestamp | None = None) -> None:
         return
     now = now or pd.Timestamp.now()
     if _auto_due(now):
-        _auto_run(now, "scheduled")
-    elif _auto_catchup_due(now):
-        _auto_run(now, "catchup")
+        _auto_run(now)
 
 
 def _auto_loop() -> None:
@@ -1921,19 +2090,18 @@ async def update(request: Request):
     if request.method == "POST" and not _UPD["running"]:
         _UPD.update(running=True, errors=[], started=time.time())
         threading.Thread(target=_do_update, daemon=True).start()
-    # 自动更新状态：last=最近一次正点更新的日期、at=时间、state=ok/failed/running；
-    # catchup_* 是 0 点后补跑昨晚那次的记录。catchup_today 由后端算好（服务器时区），
-    # 前端不自己比日期 —— 否则多端时区一差，提示就错。
+    # 自动更新状态（H5 内守护线程，整点跑）：slot=哪一天的几点跑过、state=ok/incomplete/failed、
+    # gap=还缺哪几只场外。`at_time` 保留原名给前端显示，取值为「一天里会跑的那几个点」，
+    # 关掉时是 off —— 前端只显示，不自己算。
     auto = _auto_load()
     return J({**_UPD,
               "asof": f'{_live()["panel"].index[-1]:%Y-%m-%d}' if not _UPD["running"] else None,
-              # 「点了更新，这次能拿到哪天的净值」—— 用户反复问的问题（2026-11-19：
+              # 「点了更新，这次能拿到哪天的净值」—— 用户反复问的问题（2026-11-19:
               # 「什么时候能刷新更新净值呢」），所以后端算好发下去，前端只显示不判断。
               # 规则在 fund_lookup.expected_nav_date：交易日 21:00 后算当天，否则算上一交易日。
               "nav_expected": f"{FL.expected_nav_date():%Y-%m-%d}",
               "nav_hint": "交易日 21:00 后陆续公布当日净值，QDII（标普500/原油/港股）晚一天",
-              "auto": {**auto, "at_time": AUTO_AT,
-                       "catchup_today": auto.get("catchup") == f"{pd.Timestamp.now():%Y-%m-%d}"}})
+              "auto": {**auto, "at_time": _hours_label(), "gap_n": len(auto.get("gap") or [])}})
 
 
 # ------------------------------------------------------------------ 密码
@@ -2040,8 +2208,8 @@ def _warm_up() -> None:
 @asynccontextmanager
 async def _lifespan(_app):
     threading.Thread(target=_warm_up, daemon=True, name="aw-warmup").start()
-    # 自动更新：每个交易日 21:35（`AW_AUTO_UPDATE_AT` 可改，设 off 关闭）。
-    # 守护线程 + 60 秒轮询，不做 sleep 到点 —— 机器休眠醒来后仍能补跑当天那一次。
+    # 自动更新：交易日每个整点跑（`AW_AUTO_HOURS` 可改，默认 0-23；设 off 关闭）。
+    # 守护线程 + 60 秒轮询，不做 sleep 到点 —— 机器休眠醒来后仍能补跑当前这个小时。
     threading.Thread(target=_auto_loop, daemon=True, name="aw-auto").start()
     yield
 

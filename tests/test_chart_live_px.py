@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 import time
 
 import pandas as pd
@@ -108,3 +110,142 @@ def test_chart_html_contains_today():
         # CSV 已经有今天（收盘后补完数据）时，按设计不重复加点，这时的价来自 CSV，
         # 校验 110.65 没有意义 —— 那是 test_no_duplicate_when_csv_already_has_today 的事。
         assert "110.65" in html
+
+
+# ------------------------------------------------------------------ 策略均线叠加
+
+def _account(strategy, code="006131", slot="hs300"):
+    return {"strategy": strategy,
+            "holdings": {slot: {"on": True, "funds": [{"code": code, "share": 1.0}]}}}
+
+
+def test_trend_window_comes_from_builtin_strategy_definition():
+    from allweather.pipeline import holding_trend_window
+
+    assert holding_trend_window(_account("B-RP"), "006131") == 30
+    assert holding_trend_window(_account("B-Con"), "006131") == 0
+    assert holding_trend_window(_account("V3c"), "006131") == 0
+    assert holding_trend_window(_account("B-Con", "159980", "nonferr"), "159980") == 75
+    assert holding_trend_window(_account("B-Con", "501018", "wti"), "501018") == 75
+    assert holding_trend_window(_account("B-Con", "518850", "gold"), "518850") == 0
+
+
+def test_every_selected_fund_has_an_indicator_but_reference_sma_is_not_a_signal():
+    from allweather.pipeline import holding_indicator
+
+    assert holding_indicator(_account("B-RP"), "006131") == {
+        "window": 30, "label": "SMA30", "signal": True}
+    assert holding_indicator(_account("B-Con"), "006131") == {
+        "window": 30, "label": "SMA30", "signal": False}
+    assert holding_indicator(_account("B-Con", "511130", "bond_30y"), "511130") == {
+        "window": 30, "label": "SMA30", "signal": False}
+    assert holding_indicator(_account("B-Con", "501018", "wti"), "501018") == {
+        "window": 75, "label": "SMA75", "signal": True}
+
+
+def test_trend_window_supports_custom_asset_key_and_fund_code(monkeypatch):
+    from allweather.pipeline import holding_trend_window
+
+    rec = {"funds": [{"key": "006131", "code": "006131"},
+                     {"key": "us_sp500", "code": "513500"}],
+           "trend_map": {"006131": 30, "us_sp500": 75}}
+    monkeypatch.setattr("allweather.strategies.get", lambda _sid: rec)
+    assert holding_trend_window(_account("custom:test"), "006131") == 30
+    assert holding_trend_window(_account("custom:test", "513500", "us_sp500"), "513500") == 75
+    assert holding_trend_window(_account("custom:test", "511130", "bond_30y"), "511130") == 0
+
+
+def test_sma_excludes_current_day_and_month_view_keeps_daily_window():
+    from allweather.chart_html import trend_chart_data, trend_sma
+
+    s = pd.Series([1., 2., 3., 4.], index=pd.bdate_range("2026-01-01", periods=4))
+    ma = trend_sma(s, 3)
+    assert pd.isna(ma.iloc[0])
+    assert ma.iloc[1:].tolist() == [1., 1.5, 2.]  # 当天 4.0 不进自己的比较基准
+
+    long = pd.Series(range(1, 121), index=pd.bdate_range("2026-01-01", periods=120), dtype=float)
+    ma = trend_sma(long, 30)
+    hist = trend_chart_data(long, indicator=ma, indicator_label="SMA30")
+    # 月线每个点必须等于同一真实交易日的日线 SMA30，而不是对月度价格 rolling(30)。
+    for i, day in enumerate(hist["月"]["dates"]):
+        j = hist["日"]["dates"].index(day)
+        assert hist["月"]["indicator"]["values"][i] == hist["日"]["indicator"]["values"][j]
+    assert hist["日"]["indicator"]["values"][-1] == long.iloc[-31:-1].mean()
+
+
+def _chart_payload(html):
+    match = re.search(r"const D = (\{.*?\});", html, re.S)
+    assert match, "图表缺少 JSON 数据"
+    return json.loads(match.group(1))
+
+
+def test_real_custom_holding_chart_draws_sma_for_every_selected_fund():
+    """模拟账户 8 只启用基金逐只画线；没配趋势过滤的债券也用 SMA30 作参考。"""
+    from api import server as S
+
+    P = _portfolio()
+    expected = {
+        "006131": "SMA30", "513500": "SMA75", "161119": "SMA30",
+        "511130": "SMA30", "000217": "SMA75", "159980": "SMA75",
+        "159981": "SMA75", "007467": "SMA200",
+    }
+
+    class _Req:
+        def __init__(self, code):
+            self.path_params = {"aid": AID, "code": code}
+            self.query_params = {"view": "trade"}
+
+    orig = S._portfolio
+    S._portfolio = lambda aid: (P, AC.load(AID))
+    try:
+        charts = {code: asyncio.run(S.holding_chart(_Req(code))).body.decode()
+                  for code in expected}
+    finally:
+        S._portfolio = orig
+
+    for code, label in expected.items():
+        payload = _chart_payload(charts[code])
+        assert payload["histories"]["日"]["indicator"]["label"] == label, code
+        assert "data-indicator-line" in charts[code], code
+        assert "data-indicator-index" in charts[code], code
+        assert "较均线" in charts[code], code
+
+
+def test_real_builtin_holding_chart_draws_sma_for_every_selected_fund():
+    """实盘账户当前 15 只去重选基基金全部有均线，包括旧 wti 位置的南方原油。"""
+    from api import server as S
+    from allweather.pipeline import holding_indicator
+
+    if not AC.load("main"):
+        pytest.skip("没有 main 账户")
+    P = S._portfolio("main")[0]
+    account = AC.load("main")
+    expected = {
+        str(f["code"]): holding_indicator(account, str(f["code"]))["label"]
+        for rec in (account.get("holdings") or {}).values() if rec.get("on")
+        for f in rec.get("funds") or [] if float(f.get("share") or 0) > 0
+    }
+    assert len(expected) == 15
+    assert expected["159980"] == "SMA75"
+    assert expected["501018"] == "SMA75"
+    assert expected["000961"] == "SMA30"
+    assert expected["511130"] == "SMA30"
+
+    class _Req:
+        def __init__(self, code):
+            self.path_params = {"aid": "main", "code": code}
+            self.query_params = {"view": "trade"}
+
+    orig = S._portfolio
+    S._portfolio = lambda aid: (P, account)
+    try:
+        charts = {code: asyncio.run(S.holding_chart(_Req(code))).body.decode()
+                  for code in expected}
+    finally:
+        S._portfolio = orig
+
+    for code, label in expected.items():
+        payload = _chart_payload(charts[code])
+        assert payload["histories"]["日"]["indicator"]["label"] == label, code
+        assert "data-indicator-line" in charts[code], code
+        assert "data-indicator-index" in charts[code], code

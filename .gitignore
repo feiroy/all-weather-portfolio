@@ -14,12 +14,15 @@ output/*
 # 自动生成的缓存文件
 data/_ak_macro_gold_cache.csv
 .playwright-mcp/
+.playwright-cli/
 .firecrawl/
 .vscode/
 
 # 临时文件
 *.png
 data/rebalance_state.json
+# 提醒快照：只用于「与上期相比」，换个机器重算一遍也不影响结论，不必多端同步
+data/reminders/
 data/dividend_etf.csv
 data/dividend_idx.csv
 data/dividend_total_return.csv
@@ -33,6 +36,7 @@ data/.last_auto_fetch
 data/quote_snapshot.json
 # 自动更新跑没跑过（服务进程自己写的状态，多端同步没有意义）
 data/auto_update.json
+data/auto_update.log
 # 搜索框名录静态文件（由 _fund_names.json 自动生成）
 streamlit_app/static/fund_names.json
 # 全市场基金名录缓存（运行时自动拉取，约 1.2MB，7 天刷新）

@@ -42,7 +42,17 @@ def test_held_on_and_month_curve(P):
     for c, sh in P.pos.items():
         assert abs(P.held_on(c, "2099-12-31") - sh) < 1e-6
     m = P.month_curve()
-    assert len(m["dates"]) == len(m["ret"]) == len(m["money"]) and m["ret"][0] == 0
+    assert len(m["dates"]) == len(m["ret"]) == len(m["money"])
+    assert m["dates"] and m["since"] == m["dates"][0]
+    # 累计口径（2026-12-02 用户：「起点当成 0」不合适）：起点就是那天的累计持有收益，不归零
+    i0 = P.daily.index.get_loc(pd.Timestamp(m["dates"][0]))
+    assert abs(m["money"][0] - float(P.daily["pnl"].iloc[i0])) < 0.05
+    assert abs(m["ret"][0] - m["money"][0] / float(P.daily["invested"].iloc[i0]) * 100) < 0.01
+    # 末点 = 头卡（今天净值全没出时 month 会少最后一行，此时不比）
+    s = P.summary()
+    if m["dates"][-1] == s["asof"]:
+        assert abs(m["money"][-1] - s["pnl"]) < 0.05
+        assert abs(m["ret"][-1] - s["pnl_pct"]) < 0.01
 
 
 def test_period_detail_matches_day(P):

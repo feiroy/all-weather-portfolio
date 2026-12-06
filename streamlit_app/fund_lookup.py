@@ -218,11 +218,41 @@ def fetch_fund(code: str) -> tuple[bool, str]:
 
 
 def expected_nav_date(now: pd.Timestamp | None = None) -> pd.Timestamp:
-    """此刻应当已公布的最新净值日：工作日 21:00 后算当天，否则上一个工作日（不含节假日判断）。"""
+    """此刻应当已公布的最新净值日：交易日 21:00 后算当天，否则上一个交易日。
+
+    交易日按 `allweather.tradecal`（含法定节假日，2026-11-26 起）；日历缺失时退回周一到周五。
+    """
+    _ensure_project_path()
+    from allweather import tradecal as TC
     now = now or pd.Timestamp.now()
-    d = now.normalize() if (now.weekday() < 5 and now.hour >= 21) else now.normalize() - pd.Timedelta(days=1)
-    while d.weekday() >= 5:
-        d -= pd.Timedelta(days=1)
+    today = now.normalize()
+    if TC.is_trading_day(today) and now.hour >= 21:
+        return today
+    return TC.prev_trading_day(today)
+
+
+def nav_lag(code: str) -> int:
+    """这只基金的净值比境内晚几个交易日公布：QDII 为 1，其余为 0。
+
+    QDII 要等海外收盘、换汇后才能算净值，T 日的净值 T+1 晚上才出（501018 南方原油实测：
+    11/25 夜里东财最新只有 11/24）。不扣这一天，「21 点后要有今天的」对它永远不成立 ——
+    每个整点白打一次接口、状态天天「未齐」（2026-11-26 用户指出）。
+    类型取申购状态表的「基金类型」（形如 `QDII-商品` / `QDII-普通股票`）。
+    """
+    t = (_purchase_map().get(str(code)) or {}).get("type", "")
+    return 1 if t.upper().startswith("QDII") else 0
+
+
+def nav_target(code: str, now: pd.Timestamp | None = None) -> pd.Timestamp:
+    """这只基金此刻**应当已有**的最新净值日 = `expected_nav_date` 再按 `nav_lag` 往前推。
+
+    拉不拉（`is_stale`）、齐没齐（服务里的 `_nav_gap`）、页面「落后」提示都用这一个函数。
+    """
+    _ensure_project_path()
+    from allweather import tradecal as TC
+    d = expected_nav_date(now)
+    for _ in range(nav_lag(code)):
+        d = TC.prev_trading_day(d)
     return d
 
 
@@ -242,16 +272,23 @@ def is_stale(code: str) -> bool:
     d = load_cached(code)
     if d is None or d.empty:
         return True
-    expect = expected_nav_date()
+    expect = nav_target(code)
     if d.index[-1] >= expect:
         return False
     gap = (expect - d.index[-1]).days
     if gap > 7:
         return True                      # 断档了，别管刚才是谁写的文件，直接补
+    # 「只差一个交易日」要按交易日算，不能按日历天：周一晚上要周一的、手里是上周五的，
+    # 日历差 3 天会落进 1 小时宽限 —— 整点每小时跑一次，21:00 写过文件，22:00 那趟
+    # age 正好 59 分多 < 1 小时被跳过，23:00 同理，晚公布的基金周一 / 节后整晚补不上（2026-11-26 排查）
+    _ensure_project_path()
+    from allweather import tradecal as TC
+    if TC.prev_trading_day(expect) <= d.index[-1]:
+        gap = 1
     # 只落后一天 = 「今天的净值还没出」，这时候要盯得紧：20:30~22:00 各家陆续公布，
     # 1 小时的宽限会让 21:06 拉空一次就卡到 22:06 才重试（2026-11-18 用户问
     # 「到底几点才能更新所有的数据」）。落后更多天说明是别的原因，维持 1 小时，别打接口。
-    grace = pd.Timedelta(minutes=10) if gap <= 1 else pd.Timedelta(hours=1)
+    grace = pd.Timedelta(minutes=10) if gap <= 1 else pd.Timedelta(minutes=50)   # 50 < 整点间隔，不会吞掉下一趟
     age = pd.Timestamp.now() - pd.Timestamp.fromtimestamp(p.stat().st_mtime)
     return age > grace
 

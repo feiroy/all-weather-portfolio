@@ -456,6 +456,10 @@ class NavFreshness(unittest.TestCase):
             def expected_nav_date():
                 return pd.Timestamp("2026-11-16")
 
+            @staticmethod
+            def nav_target(code, now=None):      # 2026-11-26 起按基金取目标日（QDII 晚一天）
+                return pd.Timestamp("2026-11-16")
+
             @classmethod
             def ensure_fresh(cls, code):
                 cls.pulled.append(code)

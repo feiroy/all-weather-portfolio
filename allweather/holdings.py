@@ -495,7 +495,7 @@ def nav_freshness(code: str) -> tuple[str | None, bool]:
     if FL is None:
         return stamp, False
     try:
-        behind = last < FL.expected_nav_date()
+        behind = last < FL.nav_target(code)           # QDII 晚一天，别报「落后」
     except Exception:  # noqa: BLE001  判断不了就当新鲜，别乱报警
         return stamp, False
     return stamp, bool(behind)

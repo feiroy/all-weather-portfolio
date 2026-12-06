@@ -142,8 +142,29 @@ def _period_label(t, period):
     return f"{t.year}年"
 
 
-def trend_chart_data(series):
-    """一次提供三种粒度的全量历史；只预计算五个初始视窗，不截断历史。"""
+def trend_sma(series, window: int):
+    """策略信号均线：截至前一交易日的 N 个净值/价格观测均值。
+
+    与 backtest.py 的 `rolling(window, min_periods=1).mean().shift(1)` 逐点一致；
+    当日价格单独和这条线比较，不把当天塞进自己的比较基准。
+    """
+    window = int(window or 0)
+    if window <= 0:
+        return pd.Series(dtype=float)
+    values = pd.to_numeric(series, errors="coerce").sort_index()
+    values = values.loc[~values.index.duplicated(keep="last")]
+    return values.rolling(window=window, min_periods=1).mean().shift(1)
+
+
+def trend_chart_data(series, indicator=None, indicator_label=""):
+    """一次提供三种粒度的全量历史；只预计算视窗，不截断历史。
+
+    指标先按日线计算，再随主序列取每月/年最后一个真实观测日；不能对月线
+    再 rolling(30)，否则「30 日均线」会悄悄变成「30 个月均线」。
+    """
+    daily = _trend_aggregate(series, "日")
+    ind_daily = (_trend_aggregate(indicator, "日").reindex(daily.index)
+                 if indicator is not None else None)
     histories = {}
     for period in ("日", "月", "年"):
         agg = _trend_aggregate(series, period)
@@ -157,6 +178,12 @@ def trend_chart_data(series):
                                 "count": len(agg) - _trend_window_start(agg, span)}
                         for label, span in _TREND_RANGES.items()},
         }
+        if ind_daily is not None:
+            ind = _trend_aggregate(ind_daily, period).reindex(agg.index)
+            histories[period]["indicator"] = {
+                "label": str(indicator_label or "均线"),
+                "values": [float(v) if pd.notna(v) and np.isfinite(v) else None for v in ind],
+            }
     return histories
 
 
@@ -226,6 +253,8 @@ __RANGE_BTNS__
   let lastRange = (D.histories[period].windows || {})[memo.range] ? memo.range : DEF_RANGE;
   let activeRange = lastRange, customDates = null;
   let P = D.histories[period], n = P.prices.length;
+  // 当前策略给这只基金配了趋势过滤时，主图同轴叠加信号均线；月/年线也保留日线窗口口径。
+  let I = P.indicator && Array.isArray(P.indicator.values) ? P.indicator : null;
   const H = D.height, L = 64, R = 16, T = 32, B = 32, GAP = 30, minCount = 1;
   // 绘图区主次：净值55%、累计变化27%、单期变化18%。
   const PH = H - T - B - GAP * 2, AH = PH * .55, BH = PH * .27, CH = PH * .18;
@@ -296,6 +325,7 @@ __RANGE_BTNS__
   function setPeriod(next) {
     const keepDates = activeRange ? null : customDates;
     period = next; P = D.histories[period]; n = P.prices.length;
+    I = P.indicator && Array.isArray(P.indicator.values) ? P.indicator : null;
     initialCount = P.windows[lastRange].count; initialStart = P.windows[lastRange].start;
     if (keepDates) {
       const first = P.dates.findIndex(d => d >= keepDates[0]);
@@ -330,6 +360,7 @@ __RANGE_BTNS__
     wrap.dataset.count = String(count); wrap.dataset.total = String(n);
     wrap.dataset.initialCount = String(initialCount); wrap.dataset.rendered = String(visibleCount);
     wrap.dataset.firstDate = visibleCount ? P.dates[first] : ''; wrap.dataset.lastDate = visibleCount ? P.dates[last] : '';
+    wrap.dataset.indicator = I ? I.label : '';
     document.getElementById('notice').textContent = visibleCount === 1 ? '该范围仅有1期数据，保留真实单点。' : '';
     wrap.setAttribute('aria-busy', 'false');
     if (!visibleCount) {
@@ -340,7 +371,10 @@ __RANGE_BTNS__
     }
     range.textContent = `${P.dates[first]} — ${P.dates[last]}`;
     const visible = P.prices.slice(first, last + 1).filter(valid);
-    let lo = visible.length ? Math.min(...visible) : 0, hi = visible.length ? Math.max(...visible) : 1;
+    // 均线也必须进入纵轴值域，否则价格高位突破/跌破时线会被裁掉，恰好丢掉最有用的一段。
+    const visibleInd = I ? I.values.slice(first, last + 1).filter(valid) : [];
+    const domain = visible.concat(visibleInd);
+    let lo = domain.length ? Math.min(...domain) : 0, hi = domain.length ? Math.max(...domain) : 1;
     const pad = (hi - lo) * .12 || Math.max(Math.abs(hi) * .02, .01);
     lo -= pad; hi += pad;
     const y = v => T + (hi - v) * AH / (hi - lo);
@@ -349,6 +383,7 @@ __RANGE_BTNS__
     const relAt = i => (startPx && startPx > 0 && valid(P.prices[i])) ? (P.prices[i]/startPx - 1) * 100 : null;
     const stepAt = i => P.rets[i];
     let grid = '', marks = '', ticks = `<text x="${L}" y="18" font-size="12" fill="#475569">${esc(D.label)}</text>`;
+    if (I) ticks += `<text data-indicator-label x="${L+62}" y="18" font-size="12" fill="#B45309">${esc(I.label)}</text>`;
     for (let k = 0; k <= 4; k++) {
       const v = lo + (hi - lo) * k / 4, yy = y(v);
       grid += `<line x1="${L}" y1="${yy}" x2="${W-R}" y2="${yy}" stroke="#EEF2F7"/>`;
@@ -361,6 +396,18 @@ __RANGE_BTNS__
     for (let i = first; i <= last; i++) if (valid(P.prices[i])) {
       marks += `<circle data-index="${i}" cx="${x(i)}" cy="${y(P.prices[i])}" r="${Math.min(3.5,Math.max(1,step*.12))}" fill="#1E40AF"/>`;
     }
+    let indCount = 0;
+    if (I) {
+      // 与主曲线同为真实观测点之间的直线段；不平滑、不补点、不填色。
+      const maPts = [];
+      for (let i = first; i <= last; i++) if (valid(I.values[i])) maPts.push(`${x(i)},${y(I.values[i])}`);
+      marks += `<polyline data-indicator-line points="${maPts.join(' ')}" fill="none" stroke="#B45309" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>`;
+      for (let i = first; i <= last; i++) if (valid(I.values[i])) {
+        indCount++;
+        marks += `<circle data-indicator-index="${i}" cx="${x(i)}" cy="${y(I.values[i])}" r="${Math.min(3.5,Math.max(1,step*.12))}" fill="#B45309"/>`;
+      }
+    }
+    wrap.dataset.indicatorPoints = String(indCount);
     // 起点：净值面板上画一条虚线并圈出该点，相对起点柱全部以它为 0% 基准
     const y0 = startPx ? y(startPx) : null;
     if (y0 !== null && y0 >= T && y0 <= T + AH) {
@@ -457,8 +504,12 @@ __RANGE_BTNS__
     const px = P.prices[i], rt = P.rets[i];
     const sp = P.prices[first];
     const rel = valid(px) && valid(sp) && sp !== 0 ? (px/sp - 1) * 100 : null;
+    const ma = I ? I.values[i] : null;
+    const maDiff = valid(px) && valid(ma) && ma !== 0 ? (px/ma - 1) * 100 : null;
     tip.innerHTML = tipHead(P.dates[i])
       + tipRow(esc(D.label), price(px))
+      + (I ? tipRow(esc(I.label), price(ma), '', '#B45309') : '')
+      + (I ? tipRow('较均线', pct(maDiff), '', color(maDiff)) : '')
       + tipRow(`单${period}涨跌幅`, pct(rt), '', color(rt))
       + tipRow('相对起点', pct(rel), '', color(rel))
       + ((tradeAt.get(i) || {list: []}).list.map(t =>

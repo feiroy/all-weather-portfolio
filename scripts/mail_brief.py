@@ -7,9 +7,11 @@
 
 收件人：环境变量 `AW_MAIL_TO`，默认 QQ 邮箱（用户 2026-11-19 指定「只发 qq 邮箱」）。多个用逗号分隔。
 
-发信前会先补一次数据（`--no-refresh` 可关）：数据日不是今天时，简报只能诚实地写
-「今天的净值还没出来」，天天如此这个推送就等于没发。这里调的是和「更新数据」按钮
-同一个 `_do_update()`，不另写取数逻辑。
+**只读，不拉数据**（用户 2026-11-25：「拉数据和查数据互不影响」）。
+缓存里有什么就报什么，没出的照原样写「待公布」。补数据归 H5 服务里的整点任务
+（`api/server.py::_auto_loop`，08 / 18~23 点各一次），两条腿不互相等、也不互相改判据 ——
+之前正是发信时顺手插了一次「要不要补」，才把「账户 asof 是今天」当成「每只都到今天」，
+晚出的场外基金天天显示「待公布」。
 """
 from __future__ import annotations
 
@@ -20,7 +22,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,56 +38,22 @@ def _brief():
     return mod
 
 
-def _asof_list(now) -> list[tuple[str, str]]:
-    """[(账户名, 数据日)]：判断要不要先补数据，别的什么都不做。"""
-    from allweather import accounts as AC
-    import api.server as S
-
-    out = []
-    for a in AC.list_accounts():
-        P, _ = S._portfolio(a["id"])
-        out.append((a.get("name") or a["id"], str(P.summary().get("asof") or "")))
-    return out
-
-
-def _refresh(now) -> str:
-    """数据不是今天的就补一次。返回一行给人看的过程说明（进日志、不进邮件）。"""
-    stale = [f"{n} {d[5:].replace('-', '/')}" for n, d in _asof_list(now) if d != f"{now:%Y-%m-%d}"]
-    if not stale:
-        return "数据已是今天，跳过更新"
-    import api.server as S
-
-    t0 = time.time()
-    try:
-        S._do_update()
-    except Exception as e:  # noqa: BLE001  补数据失败不该连邮件一起吞掉
-        return f"补数据没成功（{str(e)[:100]}），按现有数据发"
-    errs = [e for e in (S._UPD.get("errors") or []) if e]
-    msg = f"已补数据（{int(time.time() - t0)}s，原数据日 {'、'.join(stale)}）"
-    if errs:
-        msg += f"，{len(errs)} 条提示：{errs[0][:80]}"
-    return msg
-
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="把当天收益简报发到邮箱")
-    ap.add_argument("--no-refresh", action="store_true", help="不先补数据（默认会先补一次）")
-    ap.add_argument("--dry-run", action="store_true", help="只打印正文，不发邮件、不补数据")
+    ap.add_argument("--dry-run", action="store_true", help="只打印正文，不发邮件")
     args = ap.parse_args(argv)
 
     import pandas as pd
 
     brief = _brief()
     now = pd.Timestamp.now()
-    if not args.no_refresh and not args.dry_run:
-        try:
-            print(_refresh(now), file=sys.stderr)
-        except Exception as e:  # noqa: BLE001  探测数据日失败也不拦着发信
-            print(f"检查数据日失败（{str(e)[:100]}），按现有数据发", file=sys.stderr)
     # 优先 HTML 版（带涨跌色、卡片排版）；万一哪天回退到没有它的旧实现，仍发 Markdown
     html_fn = getattr(brief, "build_mail_html", None)
     body, ctype = (html_fn(now), "html") if html_fn else (brief.build_mail(now), "markdown")
-    subject = f"收益简报 {now:%m/%d}"
+    # 主题跟正文同一个「报告日」：凌晨 1 点发的是前一天的收益，主题不能写成当天
+    # （`brief.report_day`，见 scripts/brief.py）
+    day = getattr(brief, "report_day", lambda t: t)(now)
+    subject = f"收益简报 {day:%m/%d}"
     if args.dry_run:
         print(body)
         return 0
