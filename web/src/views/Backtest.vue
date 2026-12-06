@@ -68,7 +68,9 @@
                   <span class="sv"><span v-for="(seg, i) in cardSpec[g.name].trend" :key="i" class="tseg">{{ seg }}</span></span>
                 </div>
               </div>
-              <button class="clone" v-if="cardSpec[g.name].builtin" @click="cloneSpec(g.name)">复刻为我的策略</button>
+              <!-- 内置与自定义同一个动作、同一个按钮：两者都只是「把这张卡的配置搬进新建页」 -->
+              <button class="clone" v-if="cardSpec[g.name].builtin || cardSpec[g.name].sid"
+                      @click="cloneCard(g.name)">复刻为我的策略</button>
             </div>
             <div class="diff" v-if="g.vs != null">
               <span>年化比月末 <b :class="tone(g.vs)">{{ signed(g.vs) }}pp</b></span>
@@ -78,7 +80,7 @@
           <p class="k pad" v-if="anyShort">* 区间不足一年：年化按实际天数换算（仅供参考），夏普不显示</p>
         </div>
         <div class="card">
-          <div class="ct"><b>区间涨跌 / 回撤</b><span class="k">基准 {{ (axis[baseIdx] || '').replace(/-/g, '/') }} = 0%；下方面板为距历史最高点的回撤</span></div>
+          <div class="ct"><b>区间涨跌 / 回撤</b><span class="k">基准 {{ (axis[baseIdx] || '').replace(/-/g, '/') }} = 0%；下方面板为距历史最高点的回撤；点曲线可高亮该策略</span></div>
           <!-- 与全站同一套区间控件（原来这页只有调仓节奏，没有时间区间） -->
           <RangeBar :range="range" :period="period" :periods="periods"
                     @update:range="setRange" @update:period="setPeriod" />
@@ -88,7 +90,8 @@
                      :second-ratio="0.28" :height="400" :colors="colors"
                      :dashed="Object.keys(curvesAgg).filter(isBase)"
                      :window="win" :reset-key="resetKey" group="backtest"
-                     :hidden-names="hiddenNames" @update:hidden-names="onLegendHidden" />
+                     :hidden-names="hiddenNames" @update:hidden-names="onLegendHidden"
+                     :emphasis-name="picked" @pick="pick" />
           <!-- 曲线下面这张小表：一行一个策略，数值右对齐，别再挤成一条会换行的长句 -->
           <!-- 表头写清口径：这些数都是「当前调仓节奏」的，月末只出现在最后两列的差里 -->
           <p class="rsum-cap">
@@ -102,7 +105,7 @@
               <th class="opt">累计超额</th><th class="opt">比月末回撤</th>
             </tr></thead>
             <tbody>
-              <tr v-for="t in rangeStats" :key="t.name">
+              <tr v-for="t in rangeStats" :key="t.name" :class="{ pick: t.name === picked }" @click="pick(t.name)">
                 <td class="nm"><i :style="{ background: colorOf(t.name) }"></i>{{ t.name }}</td>
                 <td class="num" :class="tone(t.ann)">{{ t.ann == null ? '—' : pct(t.ann) }}</td>
                 <td class="num down">{{ t.mdd ? t.mdd.toFixed(2) + '%' : '0.00%' }}</td>
@@ -116,16 +119,17 @@
         </div>
         <div class="card">
           <!-- 不再单独给这图配「日/月/年」控件：跟着上面那套 区间 + 日线/月线/年线 走，全页一套控件 -->
-          <div class="ct"><b>单期收益</b><span class="k">每期相对上一期 · 跟随上面的区间与粒度</span></div>
+          <div class="ct"><b>单期收益</b><span class="k">每期相对上一期 · 跟随上面的区间与粒度 · 点任意一格可高亮那条曲线</span></div>
           <p v-if="!barPeriods" class="empty-tip">这个区间不够划分出一期，换个更长的区间试试</p>
           <p v-else-if="!barCount" class="empty-tip">图例上的策略都被关掉了，点上面那张图的图例恢复显示</p>
-          <Heatmap v-else :series="barCurves" />
+          <Heatmap v-else :series="barCurves" :colors="colorMap" :picked="picked" @pick="pick" />
         </div>
         <div class="card" v-if="Object.keys(excessCurves).length">
           <!-- 「多调这几次值不值」：把每期（当前节奏 − 月末）累加起来画成线，在 0 上方就是赚的 -->
-          <div class="ct"><b>多调这几次，值不值</b><span class="k">累计（当前节奏 − 月末收益）· 线在 0 上方 = 多调划算</span></div>
+          <div class="ct"><b>多调这几次，值不值</b><span class="k">累计（当前节奏 − 月末收益）· 线在 0 上方 = 多调划算 · 点曲线可高亮该策略</span></div>
           <MultiLine :series="excessCurves" :height="220" :colors="excessColors"
-                     :note="period === '日线' ? '日线颗粒度噪声大，切月线看趋势更清楚' : ''" />
+                     :note="period === '日线' ? '日线颗粒度噪声大，切月线看趋势更清楚' : ''"
+                     :emphasis-name="picked" @pick="pick" />
           <p class="sum-excess">
             区间累计：
             <span v-for="t in excessTotals" :key="t.name" class="se">
@@ -219,6 +223,16 @@ const freqLabel = (f, method) => {
 const methodLabel = m => ({ fixed: '固定权重', inverse_vol: '逆波动率', risk_parity: '风险平价' })[m] || ''
 const CUSTOM_PAL = ['#0EA5E9', '#DB2777', '#059669', '#D97706', '#7C3AED', '#0891B2']
 const customColor = id => CUSTOM_PAL[Math.max(0, strategies.value.findIndex(s => s.id === id)) % CUSTOM_PAL.length]
+// 选中某条策略：热力图点格子 / 点区间指标表的一行 → 曲线上那条加粗、其余变淡。
+// 策略一多（8 条以上），热力图行名被省略号截成同一个前缀，靠这个把「我点的是谁」落到线上。
+const picked = ref('')
+const pick = n => { picked.value = picked.value === n ? '' : n }
+// 热力图 tooltip 的色点、选中行名都用曲线这一套颜色，不再各说各的
+const colorMap = computed(() => {
+  const m = {}
+  for (const n of Object.keys(barCurves.value || {})) m[n] = colorOf(n)
+  return m
+})
 
 let cpSeq = 0
 async function refreshCustoms() {
@@ -338,10 +352,17 @@ const cardSpec = computed(() => {
         : bucketText(bi.buckets), warn: bi.mode === 'fallback' } : null
     m[s.name] = { assets: s.funds.map(f => ({ name: f.name || assetName(f.key), code: /^\d{6}$/.test(f.key) ? f.key : (f.code || '') })),
                   logicSegs: joinSegs(parts), logic: parts.join(' · '), bucket,
-                  trend: trend.length ? trend : ['不做趋势过滤'], builtin: false }
+                  trend: trend.length ? trend : ['不做趋势过滤'], builtin: false, sid: s.id }
   }
   return m
 })
+// 策略卡底部的「复刻为我的策略」：内置走接口给的 specs，自定义走策略记录，两条路都是「搬进新建页、
+// 不带 id、保存成新策略」。按钮只有一个，这里按卡片来源分派。
+function cloneCard(n) {
+  const sp = cardSpec.value[n]
+  if (!sp) return
+  return sp.builtin ? cloneSpec(n) : cloneStrategy(sp.sid)
+}
 function cloneSpec(n) {
   const sp = specOf(n)
   if (!sp) return
@@ -373,6 +394,38 @@ function cloneSpec(n) {
   router.push({ path: `/a/${aid}/market/strategy-new`, query: { tpl: '1' } })
 }
 function editStrategy(s) { router.push({ path: `/a/${aid}/market/strategy-new`, query: { edit: s.id } }) }
+// 复刻自定义策略：把整条配置（持仓 / 权重 / 均线窗口 / 分桶 / 加权参数）搬进新建页，
+// 但**不带 id** —— 保存时后端给新 id，原策略不会被覆盖。与内置策略的复刻共用同一个
+// 模板通道（sessionStorage + ?tpl=1），编辑器那边只有一份回填逻辑。
+// 入参可以是策略对象（列表行）也可以是 id（策略卡），两处入口同一份实现。
+function cloneStrategy(s) {
+  const src = typeof s === 'string' ? strategies.value.find(x => x.id === s) : s
+  if (!src) return
+  const tmap = { ...(src.trend_map || {}) }
+  const tpl = {
+    name: cloneName(src.name),
+    method: src.method || 'fixed', freq: src.freq || 'M', window: src.window ?? 20,
+    max_w: src.max_w ?? 0.25, min_w: src.min_w ?? 0.02, cash_ratio: src.cash_ratio || 0,
+    target_vol: src.target_vol || null, safe_asset: src.safe_asset || 'credit',
+    trend_map: tmap, rp_buckets: src.rp_buckets || null,
+    funds: (src.funds || []).map(f => ({ ...f, trend: tmap[f.key] ?? f.trend ?? 0 })),
+    note: `复刻自「${src.name}」：持仓、权重、均线窗口、分桶都照搬了，改完保存就是一条新策略，原策略不动。`
+  }
+  sessionStorage.setItem('aw-strategy-tpl', JSON.stringify(tpl))
+  router.push({ path: `/a/${aid}/market/strategy-new`, query: { tpl: '1' } })
+}
+// 「X 副本」撞名就顺延成「X 副本2」；后端 NAME_MAX=30 会截断，这里先截，避免截断后反而重名
+function cloneName(n) {
+  const MAX = 30
+  const base = n.length + 3 > MAX ? n.slice(0, MAX - 3) : n
+  const taken = new Set(strategies.value.map(s => s.name))
+  let cand = `${base} 副本`
+  for (let i = 2; taken.has(cand); i++) {
+    const sfx = ` 副本${i}`
+    cand = base.slice(0, MAX - sfx.length) + sfx
+  }
+  return cand
+}
 // 「用它实盘」：到账户入口页直接弹换策略确认（那一页才有账户列表和预览）
 function useLive(s) { router.push({ path: '/', query: { use: `custom:${s.id}`, acct: aid } }) }
 async function delStrategy(s) {
@@ -424,7 +477,11 @@ const allCurves = computed(() => ({ ...(d.value?.curves || {}),
 // 用户关掉一条 = 「这条我不想看」，那么下面的「单期收益」热力图和区间指标小表就不该还挂着它。
 // 状态由 MultiLine 受控传回（它在自己内部维护隐藏集合，包括联动的「N 回撤」）。
 const hiddenNames = ref([])
-const onLegendHidden = v => { hiddenNames.value = Array.isArray(v) ? v : [] }
+const onLegendHidden = v => {
+  hiddenNames.value = Array.isArray(v) ? v : []
+  // 选中的那条被图例关掉了就一起清掉，否则「高亮着一条看不见的线」，其它线全是暗的
+  if (picked.value && hiddenNames.value.some(n => n === picked.value || n === `${picked.value} 回撤`)) picked.value = ''
+}
 const hiddenSet = computed(() => new Set(hiddenNames.value))
 // 调仓节奏（或起点）一变，曲线名字换了一批（「· 月末」→「· 双周」），旧的隐藏名单要清掉，
 // 否则新名字一个都没被隐藏、图例却还记着上一批，看着像没生效。
@@ -670,6 +727,8 @@ const showMore = ref([])
 .rsum th{ font-weight:400; font-size:11px; color:var(--muted); text-align:right; padding:0 0 4px; }
 .rsum th:first-child{ text-align:left; }
 .rsum td{ padding:3px 0; text-align:right; }
+.rsum tbody tr{ cursor:pointer; }
+.rsum tbody tr.pick{ background:var(--line); }
 .rsum td.nm{ text-align:left; color:var(--sub); font-size:11.5px; display:flex; align-items:center; gap:6px; }
 .rsum td.nm i{ width:8px; height:8px; border-radius:50%; flex:0 0 auto; }
 .rsum-cap{ margin:10px 0 0; padding-top:9px; border-top:1px dashed var(--line); font-size:11.5px; color:var(--muted); }

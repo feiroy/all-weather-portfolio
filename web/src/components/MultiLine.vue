@@ -49,8 +49,10 @@ const props = defineProps({
   // 父组件据此让同页其它卡片（如单期收益热力图 / 区间指标小表）一起隐藏；不传 = 老行为，纯内部状态。
   // 数组里除策略名还会带「N 回撤」（下方面板的联动隐藏），父组件按自己的名字取交集即可。
   hiddenNames: { type: Array, default: null },
+  // 「只看这条」：传了名字 = 这条加粗、其余变淡（点热力图/指标表时用）；空字符串 = 正常显示
+  emphasisName: { type: String, default: '' },
 })
-const emit = defineEmits(['update:hiddenNames'])
+const emit = defineEmits(['update:hiddenNames', 'pick'])
 const el = ref(null)
 const visRange = ref('')
 // 聚合后只剩 1 期（比如建仓两个月的账户切「年线」）：折线画不出来，状态行要说明白
@@ -193,6 +195,18 @@ function gridConf() {
   ]
 }
 
+// tooltip 里也做同一套「选中突出、其余变淡」：点了热力图某行之后，悬浮窗里只有那一条是清楚的，
+// 不用再靠颜色去数「刚才点的是哪个」（2026-12-06 用户反馈）。
+// name 传纯名字（不带圆点），mark 是已拼好的行首标记（圆点 / p.marker），col 取该线颜色。
+// 下方面板那条叫「名字 回撤」，与上面同属一条策略，选中时一起突出、一起淡。
+function emphRow(name, mark, val, col) {
+  const pick = props.emphasisName
+  if (!pick) return [`${mark}${name}`, val]
+  // 数值那格 tipRows 已经包了一层 <b>（等宽数字），这里不再重复加粗，只给行名上色
+  if (name === pick || name === `${pick} 回撤`) return [`<b style="color:${col}">${mark}${name}</b>`, val]
+  return [`<span style="opacity:.45">${mark}${name}</span>`, `<span style="opacity:.45">${val}</span>`]
+}
+
 // 通用多面板 option：一个 ECharts 实例里叠 N 个 grid，共用一条 x 轴 / 一次缩放 / 一个 tooltip /
 // 一条状态行。与 iframe 三层图（净值 / 累计 / 柱）同构；基金详情页的净值主图永远在 panels[0]。
 function panelsOption() {
@@ -262,7 +276,7 @@ function panelsOption() {
         // 每层一条线：一行一个值；每层多条线（对比）：先一行层名做小标题，下面逐只基金
         rowsByPanel.forEach(({ label: pl, rows: list }) => {
           if (list.length > 1) rows.push([`<b style="color:${CHART.tipInk}">${pl}</b>`, ' '])
-          list.forEach(r => rows.push([dot(r.color) + r.name, fmtPanel(r.map.get(all[i]), r.dec, r.unit)]))
+          list.forEach(r => rows.push(emphRow(r.name, dot(r.color), fmtPanel(r.map.get(all[i]), r.dec, r.unit), r.color)))
         })
         return tipRows(axisLabel(label), rows)
       },
@@ -285,7 +299,7 @@ function panelsOption() {
   }
 }
 
-function option() {
+function optionRaw() {
   if (usePanels()) return panelsOption()
   const allNames = Object.keys(props.series || {})
   // 图例项必须始终有对应 series 才能再次点击恢复：ECharts 对「legend.data 里存在、series 里不存在」
@@ -380,16 +394,17 @@ function option() {
             axisLabel(label),
             ps.filter(p => !hidden.value.has(p.seriesName)).map(p => {
               const v = p.value
-              if (v == null) return [`${p.marker}${p.seriesName}`, '—']
-              return [`${p.marker}${p.seriesName}`, fmt(v, decimalsOf(v, curDec))]
+              const col = colOf(p.seriesName)
+              if (v == null) return emphRow(p.seriesName, p.marker, '—', col)
+              return emphRow(p.seriesName, p.marker, fmt(v, decimalsOf(v, curDec)), col)
             }),
           )
         }
         const i = all.findIndex(d => (labelOf.get(d) || d) === label)
         const d = i >= 0 ? all[i] : null
         const rows = []
-        visibleNames.forEach(n => { const v = d == null ? null : maps[n].get(d); rows.push([dot(colOf(n)) + n, fmt(v, decimalsOf(v, curDec))]) })
-        secNames.forEach(n => { const v = d == null ? null : secMaps[n].get(d); rows.push([dot(colOf(n)) + n + ' 回撤', fmt(v, decimalsOf(v, curDec2))]) })
+        visibleNames.forEach(n => { const v = d == null ? null : maps[n].get(d); rows.push(emphRow(n, dot(colOf(n)), fmt(v, decimalsOf(v, curDec)), colOf(n))) })
+        secNames.forEach(n => { const v = d == null ? null : secMaps[n].get(d); rows.push(emphRow(n + ' 回撤', dot(colOf(n)), fmt(v, decimalsOf(v, curDec2)), colOf(n))) })
         return tipRows(axisLabel(label), rows)
       },
     },
@@ -431,6 +446,29 @@ function option() {
   }
 }
 
+// 「选中一条」：父组件（回测页点热力图某行 / 指标表某行）给一个名字，这条加粗、其余变淡。
+// 策略一多（8 条以上）同名不同色很难认，靠这个把「我点的是哪条」直接落到线上。
+// 只在视觉层加 opacity / width，不动数据与图例显隐，隐藏逻辑仍由 legendselectchanged 管。
+function applyEmphasis(opt) {
+  const pick = props.emphasisName
+  const list = opt && opt.series
+  if (!pick || !Array.isArray(list)) return opt
+  for (const one of list) {
+    const nm = String(one.name || '')
+    if (!nm) continue
+    const on = nm === pick || nm === `${pick} 回撤`   // 下方面板那条叫「名字 回撤」
+    if (on) {
+      one.lineStyle = { ...(one.lineStyle || {}), width: 3 }
+      one.z = 12
+    } else {
+      one.lineStyle = { ...(one.lineStyle || {}), opacity: 0.12 }
+      one.itemStyle = { ...(one.itemStyle || {}), opacity: 0.12 }
+    }
+  }
+  return opt
+}
+const option = () => applyEmphasis(optionRaw())
+
 // 可见区间 → 状态行文本，口径与 iframe 的 #range 一致
 function syncRange() {
   const all = axisDates()
@@ -467,6 +505,7 @@ function dzState() {
   return { start: x.start ?? 0, end: x.end ?? 100 }
 }
 function onPanDown(e) {
+  downAt = { x: e.clientX, y: e.clientY }   // 点线选中的「算不算拖动」判定要用，先记下
   if (!chart || !multiPanel()) return
   // 只接管绘图区（图例区仍要让 ECharts 收点击），并且必须拦住 zrender 自己的 mousedown，
   // 否则它在每次 mousemove 按自己的（失效的）拖拽状态把窗口拉回原位
@@ -487,6 +526,56 @@ function onPanMove(e) {
   chart.dispatchAction({ type: 'dataZoom', start, end: start + span })
 }
 const onPanUp = () => { panFrom = null }
+
+// 点曲线选中（回测页「点了热力图那行，再想直接点上面这条线」）：效果交给父组件定，
+// 这里只负责回答「用户点的是哪条线」，emit 名字与 Heatmap 一致（pick）。
+// 两点必须这么写：
+// 1) 不能用 chart.on('click')——双面板时 onPanDown 在捕获阶段拦掉了 canvas 的 mousedown，
+//    zrender 收不到按下就不会合成 click（Heatmap 踩过的同一个坑），所以走 DOM click；
+// 2) 命中不靠「点中圆点」，而是取该 x 上每条线的值换算成像素、比谁离鼠标最近：
+//    线中间任意位置点下去都算，8 条线挤在一起时也不会选中隔壁那条。
+let downAt = null
+let lastClickAt = 0
+const PICK_TOL = 16          // 垂直容差（px）：离最近的线超过这么多就当作没点中线
+function onCurveClick(e) {
+  if (!chart) return
+  const d0 = downAt
+  downAt = null
+  // 拖动过（平移/框选）就不算点击，否则一拖就顺手改了选中项
+  if (d0 && Math.hypot(e.clientX - d0.x, e.clientY - d0.y) > 4) return
+  // 双击复位时浏览器会先发两次 click：第二下丢掉，别让「复位缩放」顺手把选中项 toggle 掉
+  const now = Date.now()
+  if (now - lastClickAt < 320) { lastClickAt = now; return }
+  lastClickAt = now
+  let rect = null
+  try { rect = chart.getModel().getComponent('grid', 0).coordinateSystem.getRect() } catch { return }
+  if (!rect) return
+  const r = el.value.getBoundingClientRect()
+  const px = e.clientX - r.left, py = e.clientY - r.top
+  // 只在最上面那个面板判定：下方面板是回撤，点它不该换选中项
+  if (py < rect.y - 2 || py > rect.y + rect.height + 2 || px < rect.x || px > rect.x + rect.width) return
+  let idx = null
+  try {
+    // finder 用 gridIndex，不能用 { xAxisIndex: 0 }：双面板下后者实测返回 null（ECharts 只认第一个
+    // 匹配的轴组件，两条 x 轴时反而找不到），{ gridIndex: 0 } 稳定返回 [数据下标, y 值]
+    const v = chart.convertFromPixel({ gridIndex: 0 }, [px, py])
+    idx = Math.round(Array.isArray(v) ? v[0] : v)
+  } catch { return }
+  if (!Number.isFinite(idx) || idx < 0) return
+  let best = null
+  for (const s of (chart.getOption() || {}).series || []) {
+    if (s.yAxisIndex === 1 || (s.type || 'line') === 'bar') continue    // 回撤面板 / 柱形不算
+    if (!Array.isArray(s.data) || idx >= s.data.length) continue
+    const v = s.data[idx]
+    if (v == null || v === '' || typeof v !== 'number') continue
+    let yp = null
+    try { yp = chart.convertToPixel({ yAxisIndex: 0 }, v) } catch { continue }
+    if (!Number.isFinite(yp)) continue
+    const dist = Math.abs(yp - py)
+    if (dist <= PICK_TOL && (!best || dist < best.dist)) best = { dist, name: String(s.name || '') }
+  }
+  if (best && best.name) emit('pick', best.name)
+}
 
 // 图例隐藏要联动到下方面板：主图线叫 N，回撤线叫 N 回撤，ECharts 图例只认主图名字，
 // 不处理的话「隐藏某个策略」后主图没了、回撤面板还留着那条线，tooltip 也还在报数。
@@ -514,6 +603,7 @@ onMounted(() => {
   el.value.addEventListener('dblclick', onDbl)
   chart.on('dataZoom', onZoom)
   el.value.addEventListener('mousedown', onPanDown, true)   // 捕获阶段：zrender 会吃掉 canvas 上的 mousedown
+  el.value.addEventListener('click', onCurveClick, true)    // 同样走捕获：别指望 canvas 上的 click 一定冒泡上来
   window.addEventListener('mousemove', onPanMove)
   window.addEventListener('mouseup', onPanUp)
   syncRange()
@@ -547,6 +637,12 @@ watch(() => props.second, () => { if (chart) { calcDot(); calcDec(); chart.setOp
 // 通用多面板：panels 是 computed 出来的数组，内部序列变化也要重画（含 grid / 标题 / 精度）
 watch(() => props.panels, () => { if (chart && usePanels()) { calcDot(); calcDec(); chart.setOption(option(), true); syncRange() } }, { deep: true })
 watch(() => props.resetKey, () => { if (chart) { reset(); calcDot(); syncRange() } })
+// 选中一条：整图重画（notMerge）而不是 merge —— merge 会把上一次加的 opacity / 线宽留在系列上，
+// 取消选中后变淡的线回不来。option() 里的 dataZoom 取自当前窗口，重画不会把缩放重置掉。
+watch(() => props.emphasisName, () => {
+  if (!chart) return
+  calcDot(); chart.setOption(option(), true); syncRange()
+})
 watch(() => props.window, () => {
   if (!chart) return
   // 换区间 = 可见数据的量级变了 → 精度要跟着变，否则又会退回「一列 0%」
@@ -558,6 +654,7 @@ watch(() => props.window, () => {
 onBeforeUnmount(() => {
   el.value?.removeEventListener('dblclick', onDbl)
   el.value?.removeEventListener('mousedown', onPanDown, true)
+  el.value?.removeEventListener('click', onCurveClick, true)
   window.removeEventListener('mousemove', onPanMove)
   window.removeEventListener('mouseup', onPanUp)
   detachWheel && detachWheel()

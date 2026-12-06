@@ -23,7 +23,13 @@ echarts.use([HeatmapChart, GridComponent, TooltipComponent, VisualMapComponent, 
 const props = defineProps({
   series: Object,                       // { 策略名: { dates:[], labels:[], ret:[] } }
   rowHeight: { type: Number, default: 30 },
+  // 名字 → 颜色：由父组件传图上曲线那套（colorOf），tooltip 的点才和曲线对得上。
+  // 不传就退回原来的内置四色轮换（其它页面也复用这个组件，别硬依赖）。
+  colors: { type: Object, default: null },
+  // 当前选中的那一行：其余行变淡、行名换成该策略的颜色加粗；空串 = 都不选
+  picked: { type: String, default: '' },
 })
+const emit = defineEmits(['pick'])
 const el = ref(null)
 const span = ref('')
 const tip = ref(null)
@@ -75,9 +81,12 @@ function build() {
       const v = m.get(dates.value[x])
       if (v == null) continue
       const dark = Math.abs(v) / maxAbs.value > 0.55
+      // 选中某一行时，其余行整行压暗（格子本体 + 数字一起），一眼能追到那条曲线
+      const dim = props.picked && ns[y] !== props.picked
       cells.push({
         value: [x, y, +v.toFixed(2)],
         label: { color: dark ? '#fff' : '#475569' },
+        itemStyle: dim ? { opacity: 0.22 } : undefined,
       })
     }
   }
@@ -104,10 +113,17 @@ function build() {
       : { show: false }
   // 行名：一个名字一行、超宽就省略号（换行会把行高撑开、还占掉格子的宽度）；
   // 完整名字靠悬停提示（见 onMounted 里的 zr mousemove）
-  const wrapName = v => String(v)
+  // 选中那行用该策略的颜色加粗，其余照旧：行名被省略号截成同一个前缀时，靠这个才能认出是谁
+  // rich 文本不受 width/overflow:truncate 约束，选中行自己按名字带宽度截一下，
+  // 否则「V3-B 风险平价-模拟-纳斯达克100」会横穿进格子里
+  const pickCol = props.picked ? colorOf(props.picked, ns.indexOf(props.picked)) : ''
+  const clipN = Math.max(4, Math.floor(nameW / 11) - 1)
+  const clip = v => (String(v).length > clipN ? String(v).slice(0, clipN) + '…' : String(v))
+  const wrapName = v => (pickCol && v === props.picked ? `{on|${clip(v)}}` : String(v))
   const labelY = {
     color: CHART.axisText, fontSize: 11, align: 'left', margin: nameW + 6,
     width: nameW, overflow: 'truncate', formatter: wrapName,
+    rich: pickCol ? { on: { color: pickCol, fontWeight: 700 } } : undefined,
   }
   note.value = more ? `每列 ${vis} 期 · 左右拖动看更早` : ''
   win.value = { start, end: 100 }
@@ -118,11 +134,22 @@ function build() {
       ...TIP_BASE,
       formatter: p => {
         const xi = p.value[0]
+        // 选中某条时，tooltip 里那条加粗、名字用该策略颜色，其余淡到 45% ——
+        // 一列 8 个数字全一样粗细的话，仍然看不出刚点的是哪一个（2026-12-06 用户）
+        const picked = props.picked
         return tipRows(String(xs[xi] ?? ''), ns.map((n, i) => {
           const s = props.series[n]
           const m = new Map(s.dates.map((d, k) => [d, s.ret[k]]))
           const v = m.get(dates.value[xi])
-          return [`${dot(i)}${n}`, v == null ? '—' : `${v > 0 ? '+' : ''}${(+v).toFixed(2)}%`]
+          const on = !!picked && picked === n
+          const fade = picked && !on
+          const txt = v == null ? '—' : `${v > 0 ? '+' : ''}${(+v).toFixed(1)}%`
+          const lbl = fade
+            ? `<span style="opacity:.5">${dot(n, i)}${n}</span>`
+            : on
+              ? `<b style="color:${colorOf(n, i)}">${dot(n, i)}${n}</b>`
+              : `${dot(n, i)}${n}`
+          return [lbl, fade ? `<span style="opacity:.5">${txt}</span>` : (on ? `<b>${txt}</b>` : txt)]
         }))
       },
     },
@@ -157,7 +184,9 @@ function build() {
     }],
   }
 }
-const dot = i => `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:${['#1E40AF', '#F59E0B', '#8B5CF6', '#0EA5E9'][i % 4]}"></span>`
+const FALLBACK = ['#1E40AF', '#F59E0B', '#8B5CF6', '#0EA5E9']
+const colorOf = (n, i) => (props.colors && props.colors[n]) || FALLBACK[i % FALLBACK.length]
+const dot = (n, i) => `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:${colorOf(n, i)}"></span>`
 
 // 可见窗口 → 状态行文本：把 dataZoom 百分比换算回真实日期（与 LineChart / iframe 同一口径）
 function syncSpan() {
@@ -194,6 +223,7 @@ function onPanDown(e) {
 function onPanMove(e) {
   if (!panFrom || !chart) return
   const dx = e.clientX - panFrom.x
+  dragged = Math.max(dragged, Math.abs(dx))
   if (!dx) return
   const span = panFrom.dz.end - panFrom.dz.start
   const shift = -(dx / plotW()) * 100
@@ -215,6 +245,21 @@ function onHover(e) {
   tip.value = names[i] ? { text: names[i], y: Math.max(0, e.clientY - r.top - 13) } : null
 }
 const onLeave = () => { tip.value = null }
+// 点某一行 = 选 / 取消选这条策略。和 onHover 一样走 DOM 事件：容器在捕获阶段
+// stopPropagation 掉了 mousedown，zrender 那边的 click 根本收不到。
+// 拖动过（>4px）就不算点击，否则平移时间轴会顺手改掉选中。
+let dragged = 0
+function onClick(e) {
+  const wasDrag = dragged > 4
+  dragged = 0                  // 每次点击都清零，别让上一次拖动把这次点击吃掉
+  if (wasDrag) return
+  const names = Object.keys(props.series || {})
+  const r = el.value?.getBoundingClientRect()
+  if (!r || !names.length) return
+  const rowH = (r.height - 6 - 26) / names.length
+  const i = Math.floor((e.clientY - r.top - 6) / rowH)
+  if (i >= 0 && i < names.length) emit('pick', names[i])
+}
 
 let detachWheel = null
 onMounted(() => {
@@ -222,6 +267,8 @@ onMounted(() => {
   chart.setOption(build(), true)
   el.value.__awChart = chart      // 与 MultiLine 一致，便于调试/自动化断言
   el.value.addEventListener('mousemove', onHover)
+  el.value.addEventListener('click', onClick)
+  el.value.addEventListener('click', onClick)
   el.value.addEventListener('mouseleave', onLeave)
   el.value.addEventListener('dblclick', onDbl)
   el.value.addEventListener('mousedown', onPanDown, true)   // 捕获阶段：zrender 会吃掉 canvas 上的 mousedown
@@ -238,8 +285,16 @@ function resize() { if (chart) { chart.resize(); chart.setOption(build(), true);
 // 「每列 N 期 · 左右拖动」和 x 轴日期糊成一团（2026-11-11 用户截图：关掉策略后只剩 2 行）。
 // flush:'post' 不能省：pre 阶段 DOM 还挂着旧高度，chart.resize() 读到的仍是旧尺寸，等于没改。
 watch(() => props.series, () => { if (chart) resize() }, { flush: 'post' })
+watch(() => props.picked, () => {
+  if (!chart) return
+  const o = build()
+  delete o.dataZoom          // 保留用户当前拖出来的窗口，只换配色与压暗
+  chart.setOption(o)
+})
 onBeforeUnmount(() => {
   el.value?.removeEventListener('mousemove', onHover)
+  el.value?.removeEventListener('click', onClick)
+  el.value?.removeEventListener('click', onClick)
   el.value?.removeEventListener('mouseleave', onLeave)
   el.value?.removeEventListener('dblclick', onDbl)
   el.value?.removeEventListener('mousedown', onPanDown, true)
