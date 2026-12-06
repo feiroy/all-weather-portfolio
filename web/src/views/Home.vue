@@ -42,12 +42,15 @@
                   <!-- 账户不存钱，钱都在基金里，所以不显示现金 -->
                   <div><div class="k">持有基金</div><div class="v num">{{ d.holdings.filter(h => h.held).length }} 只</div></div>
                 </div>
+                <!-- 曲线是**累计持有收益率**，不是区间归零（2026-12-02 用户：「起点当成 0 不合适」）：
+                     起点那天已经亏 296 元时，从 0 起画会把「累计」读成 0，跟头卡 439 对不上。
+                     所以 Y 轴自适应、不画 0 基线，末点必须等于头卡的 pnl_pct / pnl。 -->
                 <div class="month" v-if="d.month.dates.length > 1">
-                  <div class="mh"><span>近一个月</span>
+                  <div class="mh"><span>{{ d.month.full ? '持有收益 · 建仓以来' : '持有收益 · 近一个月' }}</span>
                     <b class="num" :class="toneD(last(d.month.ret))">{{ pct(last(d.month.ret)) }}</b>
                     <span class="num">{{ signed(last(d.month.money), 0) }} 元</span></div>
-                  <LineChart :dates="d.month.dates" :values="d.month.ret" :height="130" zero :zoom="false"
-                             :fmt-tip="i => tipRows(dateText(d.month.dates[i]), [['收益率', pct(d.month.ret[i])], ['收益', signed(d.month.money[i], 0) + ' 元']])" />
+                  <LineChart :dates="d.month.dates" :values="d.month.ret" :height="130" :zoom="false"
+                             :fmt-tip="i => tipRows(dateText(d.month.dates[i]), [['持有收益率', pct(d.month.ret[i])], ['持有收益', signed(d.month.money[i], 0) + ' 元']])" />
                 </div>
               </div>
               <!-- 宏观季节：头卡下方一行小卡 -->

@@ -77,6 +77,7 @@ import SubBar from '../components/SubBar.vue'
 import LineChart from '../components/LineChart.vue'
 import RangeBar from '../components/RangeBar.vue'
 import ReturnCal from '../components/ReturnCal.vue'
+import { monthSlots, yearSlots } from '../utils/periodGrid'
 import { tipRows } from '../utils/chartTheme'
 import { dateText } from '../utils/chartAxis'
 import { aggregate, rangeStartIndex, RANGE_KEYS } from '../utils/series'
@@ -164,11 +165,17 @@ const dayCells = computed(() => {
   }
   return out
 })
+// 月 / 年：槽位由 utils/periodGrid.js 统一给（账户基金详情、市场基金详情用的是同一份），
+// 这里只负责算每期数值 —— 一年 12 个月哪怕没数据也占一格，写「—」
 const periodCells = computed(() => {
   const x = d.value
-  if (mode.value === '月') return Array.from({ length: 12 }, (_, k) => ({ key: k, label: `${k + 1}月`, y: cur.value.y, m: k + 1, ...periodStat(`${cur.value.y}-${pad(k + 1)}`) }))
+  if (mode.value === '月') {
+    return monthSlots(cur.value.y).map(s => ({
+      key: s.n, label: s.name, y: s.y, m: s.n, ...periodStat(`${s.y}-${pad(s.n)}`),
+    }))
+  }
   const ys = [...new Set(x.dates.map(v => +v.slice(0, 4)))]
-  return ys.map(y => ({ key: y, label: `${y}年`, y, ...periodStat(String(y)) }))
+  return yearSlots(ys).map(s => ({ key: s.y, label: s.name, y: s.y, ...periodStat(String(s.y)) }))
 })
 const curSum = computed(() => periodStat(mode.value === '日' ? `${cur.value.y}-${pad(cur.value.m)}` : String(cur.value.y)))
 const months = computed(() => [...new Set(d.value.dates.map(v => v.slice(0, 7)))])

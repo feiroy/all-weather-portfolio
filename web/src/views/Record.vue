@@ -59,6 +59,11 @@
                        @update:model-value="navTouched = true">
               <template #extra><span class="ex">元/份</span></template>
             </van-field>
+            <!-- 净值日期不是成交日 = 那天还没公布，页面只能带出上一交易日的旧值。
+                 不提示的话用户就照着记了，份额永久偏（2026-12-01 与东财对账发现的）。 -->
+            <p class="navstale" v-if="navStale">
+              这天净值还没出（最新 {{ navDate ? navDate.slice(5).replace('-', '/') : '上一交易日' }}），先按它记账，公布后自动按成交日净值重算份额
+            </p>
           </template>
         </van-cell-group>
 
@@ -141,7 +146,7 @@ const qty = ref(q.qty ? String(q.qty) : '')
 const nav = ref(q.nav ? String(q.nav) : ''), navHint = ref('选好基金和日期后自动带出'), navTouched = ref(!!q.nav)
 const fee = ref(q.fee ? String(q.fee) : '')
 const feeTouched = ref(!!q.fee), feeAuto = ref(0)   // 场外手续费只做展示，保存交给后端按真实费率算
-const navEdit = ref(false), navDate = ref('')
+const navEdit = ref(false), navDate = ref(''), navStale = ref(false)
 const isEtf = computed(() => fund.value?.unit === '股')
 
 // 场内买入只能是 100 股的整数倍：汇总一律按「实际能成交的数量」算，
@@ -242,6 +247,7 @@ watch([fund, date], async () => {
   held.value = r.held
   holdDays.value = r.hold_days ?? null
   navDate.value = r.nav_date || date.value
+  navStale.value = !!r.nav_stale
   // 场内最近的买入：成交价应当是现价，净值只作参考（下面 prem 取到现价后会填进来）
   const usePx = fund.value.unit === '股' && side.value === '买入' && editIdx == null && isRecent()
   if (r.nav) { navHint.value = String(r.nav); if (!navTouched.value && !(usePx && prem.value?.price)) nav.value = String(r.nav) }
@@ -339,6 +345,7 @@ async function remove() {
 .seg button.on.buy{ background:#FEECEC; border-color:#FBC4C4; color:var(--up); }
 .seg button.on.sell{ background:#E8F7EE; border-color:#B7E6C9; color:var(--down); }
 .ex{ color:var(--muted); font-size:13px; margin-left:6px; }
+.navstale{ margin:6px 16px 0; font-size:12px; line-height:1.55; color:#B45309; }
 /* 基金行：名称可截断，标签和代码永远完整（代码是核对 App 用的，不能被挤掉） */
 .fsel{ display:flex; align-items:center; gap:6px; min-width:0; line-height:1.45; }
 .fname{ font-size:14px; color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }

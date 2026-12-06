@@ -1,6 +1,8 @@
 // 单只基金净值序列的派生指标：累计收益、回撤、区间统计、收益日历。
 // 输入都是 /api/market/fund/{code} 返回的全量日频净值（按日期升序、已复权）。
 
+import { monthSlots, yearSlots } from './periodGrid'
+
 const pad = n => String(n).padStart(2, '0')
 
 // 相对区间起点的累计收益率（%），区间首点为 0。
@@ -75,21 +77,21 @@ export function calendarCells(dates, values, mode, y, m) {
   if (mode === '月') {
     return {
       months,
-      cells: Array.from({ length: 12 }, (_, k) => {
-        const key = `${y}-${pad(k + 1)}`
+      cells: monthSlots(y).map(s => {
+        const key = `${s.y}-${pad(s.n)}`
         const i = lastOf[key]
         const j = prev[key]
         const p = i != null && j != null && values[j] ? (values[i] / values[j] - 1) * 100 : null
-        return { label: `${k + 1}月`, p, v: p }
+        return { label: s.name, p, v: p }
       }),
     }
   }
   return {
     months,
-    cells: keys.map(k => {
-      const i = lastOf[k], j = prev[k]
+    cells: yearSlots(keys.map(Number)).map(s => {
+      const i = lastOf[String(s.y)], j = prev[String(s.y)]
       const p = j != null && values[j] ? (values[i] / values[j] - 1) * 100 : null
-      return { label: `${k}年`, p, v: p }
+      return { label: s.name, p, v: p }
     }),
   }
 }

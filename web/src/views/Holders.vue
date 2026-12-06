@@ -1,13 +1,17 @@
 <template>
   <div class="page no-tab">
     <SubBar title="持有人结构" :fallback="`/a/${aid}/market`" />
-    <!-- 一只基金一枚 chip（用户 2026-11-21：是各个基金的，不是整体的）；「全市场」放最前做总览 -->
-    <div class="chips" ref="chipsEl">
-      <span class="chip" :class="{ on: !code }" @click="code = ''">全市场</span>
-      <span v-for="f in funds" :key="f.code" class="chip" :class="{ on: f.code === code }"
-            :title="f.name" :data-code="f.code" @click="code = f.code">{{ short(f.name) }}</span>
-    </div>
     <div class="wrap">
+      <!-- 看哪只：下拉就够（2026-11-23 用户「不能做成下拉选择框吗」）。
+           原来是一行 chip：13 只基金手机端要左右滑、电脑端换 4 行，占掉半屏还看不出选的是哪只。
+           这里只有「我这十几只 + 全市场」一个维度，不需要基金检索页那种搜索框 -->
+      <div class="pick">
+        <select v-model="code" aria-label="选择基金或全市场">
+          <option value="">全市场 · 所有基金加总</option>
+          <option v-for="f in funds" :key="f.code" :value="f.code">{{ f.name }}</option>
+        </select>
+        <van-icon name="arrow-down" class="ar" />
+      </div>
       <p v-if="hint" class="empty-tip">{{ hint }}</p>
 
       <template v-else-if="cur">
@@ -49,7 +53,7 @@
   </div>
 </template>
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { get, peek, dataVer } from '../api'
 import SubBar from '../components/SubBar.vue'
@@ -132,16 +136,6 @@ const vsDates = computed(() => [...new Set([
 ])].sort())
 const winVs = computed(() => windowForRange(vsDates.value, range.value))
 
-// 选中的基金可能排在 chip 行外面（20 只），选中后把它滚到中间，不然看不出选的是哪只
-const chipsEl = ref(null)
-const scrollToOn = () => {
-  const box = chipsEl.value
-  const on = box && box.querySelector('.chip.on')
-  if (!box || !on) return
-  box.scrollLeft = Math.max(0, on.offsetLeft - box.clientWidth / 2 + on.clientWidth / 2)
-}
-watch([code, funds], () => nextTick(scrollToOn), { immediate: true })
-
 const short = n => (n || '').replace(/[（(][^）)]*[）)]/g, '').replace(/ETF|LOF|联接|\(|\)/g, '').trim() || n || '—'
 const pct = v => v == null ? '—' : `${v.toFixed(2)}%`
 const pp = (a, b) => (a == null || b == null) ? '' : `${a - b >= 0 ? '+' : ''}${(a - b).toFixed(2)}pp`
@@ -176,4 +170,15 @@ const kpis = computed(() => {
 .sum em{ display:block; font-size:11.5px; font-style:normal; margin-top:2px; color:var(--muted); }
 .sum em.up{ color:var(--up); } .sum em.down{ color:var(--down); }
 .card + .card{ margin-top:12px; }
+/* 基金下拉：和卡片同宽同左边界（12px 外边距），高度压到 38，别抢标题的注意力。
+   没有沿用 .chip：十几只基金铺成 chip 行在手机上要左右滑、电脑上换四行 */
+.pick{ position:relative; margin:12px 12px 0; }
+.pick select{ width:100%; box-sizing:border-box; appearance:none; -webkit-appearance:none;
+  font:inherit; font-size:14px; font-weight:600; color:var(--ink); background:#fff;
+  border:1px solid #E2E8F0; border-radius:12px; padding:9px 34px 9px 14px; min-height:40px;
+  text-overflow:ellipsis; white-space:nowrap; overflow:hidden; cursor:pointer; }
+.pick select:focus{ outline:none; border-color:#C7D2FE; box-shadow:0 0 0 3px var(--brand-soft); }
+.pick select:disabled{ color:var(--muted); }
+.pick .ar{ position:absolute; right:13px; top:50%; transform:translateY(-50%);
+  color:var(--muted); font-size:12px; pointer-events:none; }
 </style>

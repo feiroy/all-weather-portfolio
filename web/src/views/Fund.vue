@@ -79,6 +79,14 @@
               <b class="num pick" @click="mpShow = true">{{ calY }}年{{ calM }}月<van-icon name="arrow-down" /></b>
               <van-icon name="arrow" @click="calStep(1)" :class="{ dis: !canCalStep(1) }" title="下一个月" />
             </div>
+            <!-- 周/月/年：一屏 = 一整年（周 1..53 / 月 1..12），箭头翻年；和日视图翻月同一个手势。
+                 年视图本来就是「一年一格」，各年按正序一次铺完，不需要箭头。
+                 箭头禁用时必须给一句 toast（日视图那边用户「月份点不动」就是静默无反应）。 -->
+            <div class="nav" v-else-if="dp !== 'year'">
+              <van-icon name="arrow-left" @click="pStep(-1)" :class="{ dis: !canPStep(-1) }" :title="dp === 'week' ? '上一个月' : '上一年'" />
+              <b class="num">{{ dp === 'week' ? pMonText : pY + '年' }}</b>
+              <van-icon name="arrow" @click="pStep(1)" :class="{ dis: !canPStep(1) }" :title="dp === 'week' ? '下一个月' : '下一年'" />
+            </div>
             <span class="seg2" role="group" aria-label="时间粒度">
               <button v-for="p in PERIODS" :key="p.k" :class="{ on: dp === p.k }"
                       :aria-pressed="dp === p.k" @click="setPeriod(p.k)">{{ p.t }}</button>
@@ -133,10 +141,6 @@
             <span class="fee-sum">累计费用 <b class="num">{{ money(feeTotal) }}</b><template v-if="feeKindText">（{{ feeKindText }}）</template></span>
             <!-- 格子右上角的圆点是什么意思，得有一句解释：没有买卖的那屏不显示，不白占地方 -->
             <span class="cal-key" v-if="hasAct"><i class="kdot buy"></i>买入<i class="kdot sell"></i>卖出</span>
-            <button v-if="dp !== 'day' && daily.length > dailyShown.length"
-                    type="button" class="more-btn" @click="morePeriod">
-              看更早的 {{ Math.min(LIMIT, daily.length - dailyShown.length) }} 期
-            </button>
           </div>
         </div>
 
@@ -168,6 +172,7 @@ import { get, peek } from '../api'
 import { money, signed, pct, tone, qty } from '../fmt'
 import PremiumTag from '../components/PremiumTag.vue'
 import ReturnCal from '../components/ReturnCal.vue'
+import { weekSlotsOfMonth, monthSlots, yearSlots, isoWeekMonth } from '../utils/periodGrid'
 import { isToday } from '../utils/asof'
 
 const route = useRoute(), router = useRouter()
@@ -197,12 +202,6 @@ const dpTitle = computed(() => ({ day: '每日收益', week: '每周收益', mon
 const daily = ref([])
 const feeTotal = ref(0)
 const feeKind = ref({})
-// 周/月/年一次给多少期（日视图是日历，用不到这个窗口）
-const LIMIT = 12
-const pages = ref(1)
-// 周/月/年倒序：最近的一期在最上面（和日历「最近的日子最显眼」一致），
-// 「看更早的 N 期」往**下**追加，所以不需要再补偿滚动位置。
-const dailyShown = computed(() => daily.value.slice(-LIMIT * pages.value).reverse())
 
 // ---- 日视图：一个月一屏的日历 ----
 // 逐日台账只增不减，平铺列表跑一年 250 行；日历永远只有 5~6 行格子。
@@ -231,18 +230,75 @@ const calCells = computed(() => {
   }
   return cells
 })
+// ---- 周 / 月 / 年：按日历上真实的期间正序铺（和收益明细 Period.vue 同一套）----
+// 2026-12-06 用户：「周，月和日一样是确定的年份的，需要每个周，月都展示出来，没有的不填就行了」
+// →「为啥不能做的类似这个页面的，又开始不遵守规范了，又开始另外造页面了」。
+// 所以槽位不在这里算：`utils/periodGrid.js` 一份，收益明细、市场基金详情用的是同一份；
+// 这里只管把后端的行按 label 填进槽位，没数据的期留空（格子显示「—」）。
+const pYears = computed(() => [...new Set(daily.value.map(r => +String(r.label).slice(0, 4)))]
+  .filter(y => y > 2000).sort((a, b) => a - b))
+const pY = ref(0)
+watch(pYears, ys => {
+  if (!ys.includes(pY.value)) pY.value = ys.length ? ys[ys.length - 1] : 0
+}, { immediate: true })
+const pIdx = computed(() => pYears.value.indexOf(pY.value))
+// 周视图和日视图一样：**一屏一个月**（4~5 个周格），箭头翻月。
+// 2026-12-06 用户：「一个月能有12周吗，你咋给改成12周了」—— 「一屏 12 格」是我理解错了，
+// 周的上级就是月：一个月 4~5 周，屏头也是「2026年12月」，和日视图同一个手势。
+const pMon = ref('')                                    // 周视图当前月 'YYYY-MM'
+const weekMonths = computed(() => {
+  const s = new Set()
+  for (const r of daily.value) {
+    const m = /^(\d{4})年第(\d+)周$/.exec(r.label || '')
+    if (m) s.add(isoWeekMonth(+m[1], +m[2]))            // 跨月那周按周四归月，和槽位同一口径
+  }
+  return [...s].sort()
+})
+watch(weekMonths, ms => {
+  if (!ms.includes(pMon.value)) pMon.value = ms.length ? ms[ms.length - 1] : ''
+}, { immediate: true })
+const pMonIdx = computed(() => weekMonths.value.indexOf(pMon.value))
+const pMonText = computed(() => (pMon.value
+  ? `${+pMon.value.slice(0, 4)}年${+pMon.value.slice(5, 7)}月` : ''))
+const canPStep = k => (dp.value === 'week'
+  ? (pMonIdx.value + k >= 0 && pMonIdx.value + k < weekMonths.value.length)
+  : (pIdx.value + k >= 0 && pIdx.value + k < pYears.value.length))
+function pStep(k) {
+  if (!canPStep(k)) {
+    const msg = dp.value === 'week'
+      ? `${pMonText.value} 是${k < 0 ? '最早' : '最新'}有数据的月份了`
+      : `${pY.value}年 是${k < 0 ? '最早' : '最新'}有数据的年份了`
+    showToast({ message: msg, position: 'bottom' })
+    return
+  }
+  if (dp.value === 'week') pMon.value = weekMonths.value[pMonIdx.value + k]
+  else pY.value = pYears.value[pIdx.value + k]
+  // 翻完之后选中项要跟着走：日视图翻月也是这么处理的（`pickDefaultDay`）。
+  // 不跟就会翻到一片空白的一屏、下面还挂着上一屏的收益明细，读起来像串行。
+  const v = periodSeq.value.filter(c => c.row)
+  selDate.value = v.length ? v[v.length - 1].row.date : ''
+}
+const periodSeq = computed(() => {
+  if (!daily.value.length || dp.value === 'day') return []
+  const by = new Map(daily.value.map(r => [r.label, r]))   // 后端每行的 label 就是期间（2026年第47周 / 2026年10月 / 2026年）
+  const slots = dp.value === 'year' ? yearSlots(pYears.value)
+    : dp.value === 'month' ? monthSlots(pY.value)
+    : pMon.value ? weekSlotsOfMonth(+pMon.value.slice(0, 4), +pMon.value.slice(5, 7)) : []
+  return slots.map(s => ({ ...s, row: by.get(s.label) || null }))
+})
 // 喂给 ReturnCal 的格子：日视图一格一天（含「待更新」），周/月/年一格一期
 const calView = computed(() => (dp.value === 'day'
   ? calCells.value.map(c => (c ? {
       key: c.date, d: c.d, v: c.p, p: c.p,
       state: (c.r && c.r.state) || '', act: (c.r && c.r.act) || '',
     } : null))
-  : dailyShown.value.map(r => ({
-      key: r.date, label: r.label, v: r.pnl, p: r.pct, state: r.state || '', act: r.act || '',
-    }))))
+  : periodSeq.value.map(c => (c.row
+      ? { key: c.row.date, label: c.name, v: c.row.pnl, p: c.row.pct, state: c.row.state || '', act: c.row.act || '' }
+      : { key: c.label, label: c.name, v: null, p: null, state: '', act: '' }))))
+// 没有数据的期写「—」（收益明细就是这么做的），日视图的空日子保持空白
 const calFmt = c => c.state || (dp.value === 'day'
-  ? (c.p == null ? '' : pct(c.p))
-  : signed(c.v))
+  ? (c.v == null ? '' : pct(c.p))
+  : (c.v == null ? '—' : signed(c.v)))
 // 周/月/年同时给收益率（第二行小字）：期间收益额和收益率要能一起看
 const calSub = c => ((c.state || c.p == null) ? '' : pct(c.p))
 // 买卖记号：实心 = 买入，空心 = 卖出/清仓；同一天有买有卖（act = 买入/卖出）按买入算实心。
@@ -318,7 +374,6 @@ function loadDaily() {
       daily.value = r.rows || []
       feeTotal.value = r.fee_total || 0
       feeKind.value = r.fee_kind || {}
-      pages.value = 1
       const last = daily.value[daily.value.length - 1]
       if (dp.value === 'day') {
         // 日历停在最后一条数据所在的月份
@@ -328,7 +383,7 @@ function loadDaily() {
         }
         pickDefaultDay()
       } else {
-        // 周/月/年：选中最新一期（列表倒序，它在最上面）
+        // 周/月/年：选中最新一期（正序铺开，它在最右边那一屏的末尾）
         selDate.value = last ? last.date : ''
       }
     })
@@ -339,10 +394,6 @@ function setPeriod(k) {
   if (dp.value === k) return
   dp.value = k
   loadDaily()
-}
-/** 周/月/年「看更早」：列表是倒序的，更早的期数追加在下方，视线不用挪。 */
-function morePeriod() {
-  pages.value++
 }
 
 const showDay = computed(() => h.value?.day)
@@ -391,11 +442,20 @@ watch(sub, () => {
 })
 // 每张图一句「这是什么」，不写操作提示（拖动/缩放图内自带）。原来累计盈亏那句
 // 有 100 多字，用户 2026-11-17 说「加这么多备注依然很难理解」，压到一句。
-const note = computed(() => sub.value === '累计盈亏'
-  ? '这只基金一共赚了多少：手上浮盈 + 已经卖掉落袋的（都扣了手续费）。没卖过时和「持有收益」是同一个数，卖出后曲线不会掉下来。'
-  : sub.value === '市价走势'
-  ? '场内收盘价，和券商 App 是同一条线；和「净值走势」的差就是折溢价，上面卡片的市值和收益率都按这条算。'
-  : '单位净值，场外申赎成交用的就是这个数。悬停在买卖点上能看份额和成交净值。')
+const note = computed(() => {
+  const trend = d.value?.trend
+  const suffix = !trend || sub.value === '累计盈亏' ? ''
+    : !trend.signal
+    ? ` ${trend.label} 仅作走势参考，不参与当前策略的调仓信号；按此前 ${trend.window} 个观测计算，不含当天。`
+    : sub.value === '市价走势'
+    ? ` ${trend.label} 为对应市价均线；调仓信号以「净值走势」里的同窗口均线为准。`
+    : ` ${trend.label} 是策略信号线，按此前 ${trend.window} 个净值观测计算，不含当天。`
+  return (sub.value === '累计盈亏'
+    ? '这只基金一共赚了多少：手上浮盈 + 已经卖掉落袋的（都扣了手续费）。没卖过时和「持有收益」是同一个数，卖出后曲线不会掉下来。'
+    : sub.value === '市价走势'
+    ? '场内收盘价，和券商 App 是同一条线；和「净值走势」的差就是折溢价，上面卡片的市值和收益率都按这条算。'
+    : '单位净值，场外申赎成交用的就是这个数。悬停在买卖点上能看份额和成交净值。') + suffix
+})
 </script>
 <style scoped>
 /* 顶栏标题与其它二级页（SubBar）同字号同字重 */
@@ -449,7 +509,8 @@ const note = computed(() => sub.value === '累计盈亏'
 .day-card .ch .nav{ display:flex; align-items:center; gap:2px; margin-left:auto; font-size:12.5px; }
 .day-card .ch .seg2{ margin-left:auto; }
 .day-card .ch .nav + .seg2{ margin-left:8px; }
-.day-card .ch .nav b{ font-weight:600; color:var(--ink); white-space:nowrap; text-align:center; }
+.day-card .ch .nav b{ font-weight:600; color:var(--ink); white-space:nowrap; text-align:center;
+  min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .day-card .ch .nav :deep(.van-icon){ cursor:pointer; padding:4px; color:var(--muted); font-size:13px; }
 /* 不能翻的方向：淡色 + not-allowed，点下去用 toast 说明为什么（静默无反应会被当成坏了） */
 .day-card .ch .nav :deep(.dis){ opacity:.35; cursor:not-allowed; }
@@ -502,7 +563,6 @@ const note = computed(() => sub.value === '累计盈亏'
 .cal-key .kdot{ width:6px; height:6px; margin:0 3px 0 7px; border-radius:50%; background:var(--brand); }
 .cal-key .kdot:first-child{ margin-left:0; }
 .cal-key .kdot.sell{ background:transparent; box-shadow:inset 0 0 0 1.5px var(--brand); }
-.day-card .more-btn{ border:0; background:none; padding:4px 0; font-size:12px; color:var(--brand); cursor:pointer; }
 @media (max-width: 700px){
   /* 标题 + 月份 + 日周月年 一行放不下 390：按钮和月份各收一圈内边距，别让「月」被挤到下一行 */
   .day-card .ch .seg2 button{ padding:4px 9px; font-size:12px; }
