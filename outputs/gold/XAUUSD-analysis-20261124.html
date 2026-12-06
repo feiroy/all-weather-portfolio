@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>黄金（XAU/USD）走势与反转研判 · 2026-11-24</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{
+--bg:#0f0f23;--card:#1a1a2e;--card2:#16162b;
+--up:#00d4aa;--down:#ff4757;--hold:#ffa502;
+--txt:#e2e8f0;--txt2:#94a3b8;--border:#2d2d44;
+--accent:#667eea;--accent2:#764ba2;
+}
+body{background:var(--bg);color:var(--txt);
+font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+line-height:1.65;-webkit-font-smoothing:antialiased;padding:22px 16px 48px}
+.wrap{max-width:1180px;margin:0 auto}
+.num{font-family:"SF Mono",Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.up{color:var(--up)}.down{color:var(--down)}.hold{color:var(--hold)}
+h1{font-size:22px;font-weight:700;letter-spacing:.3px}
+h2{font-size:17px;font-weight:600;margin-bottom:14px;display:flex;align-items:center;gap:8px}
+h2::before{content:"";width:3px;height:16px;border-radius:2px;
+background:linear-gradient(180deg,var(--accent),var(--accent2))}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px 22px;margin-bottom:16px}
+.top{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;
+flex-wrap:wrap;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid var(--border)}
+.meta{font-size:12px;color:var(--txt2);line-height:1.9;text-align:right}
+.tag{display:inline-block;font-size:11px;padding:2px 9px;border-radius:20px;
+border:1px solid var(--border);color:var(--txt2);background:rgba(255,255,255,.03)}
+
+/* hero */
+.hero{background:linear-gradient(135deg,#1c1c34 0%,#191927 55%,#1e1a33 100%);
+border:1px solid #33334f;border-radius:16px;padding:24px 26px;margin-bottom:16px;
+display:grid;grid-template-columns:1.05fr .85fr 1.5fr;gap:26px;align-items:center}
+.px{font-size:42px;font-weight:700;letter-spacing:-1px;line-height:1.1}
+.px small{font-size:14px;color:var(--txt2);font-weight:400;letter-spacing:0}
+.chg{font-size:15px;font-weight:600;margin-top:6px}
+.sub{font-size:12px;color:var(--txt2);margin-top:8px;line-height:1.7}
+.sig{text-align:center}
+.sigbig{font-size:34px;font-weight:800;letter-spacing:3px;color:var(--hold);
+text-shadow:0 0 26px rgba(255,165,2,.42)}
+.sigsub{font-size:12.5px;color:var(--hold);margin-top:2px;letter-spacing:.5px}
+.ring{width:112px;height:112px;border-radius:50%;margin:12px auto 0;position:relative;
+background:conic-gradient(from -90deg,var(--hold) 0deg 133deg,#2a2a42 133deg 360deg)}
+.ring::after{content:"";position:absolute;inset:11px;border-radius:50%;background:var(--card)}
+.ring b{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+justify-content:center;z-index:2;font-size:23px;font-weight:700;line-height:1}
+.ring b i{font-size:9.5px;color:var(--txt2);font-style:normal;font-weight:400;margin-top:4px}
+.trio{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.trio div{background:rgba(255,255,255,.035);border:1px solid var(--border);
+border-radius:11px;padding:12px 10px;text-align:center}
+.trio span{display:block;font-size:11px;color:var(--txt2);margin-bottom:5px}
+.trio strong{font-size:16px;font-weight:700;letter-spacing:-.3px}
+.pos{margin-top:11px;background:rgba(102,126,234,.1);border:1px solid rgba(102,126,234,.3);
+border-radius:11px;padding:11px 13px;font-size:12.5px;line-height:1.7}
+.pos b{color:#a5b4fc}
+
+/* generic grid */
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.g4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.box{background:var(--card2);border:1px solid var(--border);border-radius:11px;padding:14px 15px}
+.box span{display:block;font-size:11.5px;color:var(--txt2);margin-bottom:6px}
+.box b{font-size:19px;font-weight:700;letter-spacing:-.4px}
+.box p{font-size:11.5px;color:var(--txt2);margin-top:6px;line-height:1.6}
+
+.lead{font-size:15.5px;line-height:1.85;font-weight:600;
+background:linear-gradient(90deg,rgba(102,126,234,.14),rgba(118,75,162,.05));
+border-left:3px solid var(--accent);border-radius:0 10px 10px 0;padding:16px 18px}
+.lead em{font-style:normal;color:#ffd479}
+p.t{font-size:13.5px;color:#c7d0dd;margin-top:12px;line-height:1.85}
+p.t b{color:var(--txt)}
+
+ul.ls{list-style:none;font-size:13px}
+ul.ls li{position:relative;padding-left:16px;margin-bottom:10px;line-height:1.75;color:#c7d0dd}
+ul.ls li::before{content:"";position:absolute;left:0;top:9px;width:5px;height:5px;
+border-radius:50%;background:var(--accent)}
+ul.ls li b{color:var(--txt)}
+
+.chip{font-size:10.5px;padding:1px 7px;border-radius:5px;margin-right:6px;
+border:1px solid currentColor;vertical-align:middle;white-space:nowrap}
+.c-pos{color:var(--up);background:rgba(0,212,170,.1)}
+.c-neg{color:var(--down);background:rgba(255,71,87,.1)}
+.c-neu{color:var(--txt2);background:rgba(148,163,184,.1)}
+
+.warn{background:rgba(255,71,87,.07);border:1px solid rgba(255,71,87,.32);
+border-radius:11px;padding:15px 17px}
+.warn h3{font-size:13.5px;color:var(--down);margin-bottom:9px;letter-spacing:.4px}
+.good{background:rgba(0,212,170,.06);border:1px solid rgba(0,212,170,.3);
+border-radius:11px;padding:15px 17px}
+.good h3{font-size:13.5px;color:var(--up);margin-bottom:9px;letter-spacing:.4px}
+
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11.5px;color:var(--txt2);font-weight:500;
+padding:9px 10px;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:10px;border-bottom:1px solid rgba(45,45,68,.55);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+td b{font-weight:600}
+
+.barcase{height:7px;border-radius:4px;background:#26263c;overflow:hidden;margin-top:7px}
+.bar{height:100%;border-radius:4px}
+
+.scn{border-radius:12px;padding:16px 17px;border:1px solid var(--border);background:var(--card2)}
+.scn h3{font-size:13.5px;margin-bottom:4px}
+.scn .pb{font-size:11px;color:var(--txt2);margin-bottom:10px}
+.scn ul{list-style:none;font-size:12.5px;color:#c7d0dd;line-height:1.75}
+.scn ul li{padding-left:12px;position:relative;margin-bottom:6px}
+.scn ul li::before{content:"·";position:absolute;left:2px;color:var(--txt2)}
+
+.foot{font-size:11.5px;color:var(--txt2);line-height:1.9}
+.disc{margin-top:16px;padding:14px 16px;border:1px dashed var(--border);border-radius:11px;
+font-size:11.5px;color:var(--txt2);line-height:1.85}
+.chart{width:100%}
+.nw{white-space:nowrap}
+.note{font-size:11px;color:#6f7a8f;margin-top:9px;line-height:1.6}
+.radar{width:100%;height:300px}
+
+.hero,.g2,.g3,.g4,.trio{min-width:0}
+.hero>*,.g2>*,.g3>*,.g4>*,.trio>*{min-width:0}
+body{overflow-x:hidden}
+
+@media(max-width:940px){
+.hero{grid-template-columns:1fr;gap:18px}
+.g2,.g3,.g4{grid-template-columns:1fr}
+.trio{grid-template-columns:1fr 1fr 1fr}
+.px{font-size:34px}
+.meta{text-align:left}
+}
+
+@media(max-width:560px){
+body{padding:14px 10px 34px}
+.card{padding:16px 14px}
+h1{font-size:17px;line-height:1.5}
+.px{font-size:29px}
+.px small{font-size:12px}
+.trio{grid-template-columns:1fr;gap:8px}
+.trio strong{font-size:15px}
+.sigbig{font-size:28px;letter-spacing:2px}
+.ring{width:96px;height:96px}
+.nw{white-space:normal!important}
+table{font-size:12px}
+th,td{padding:8px 6px}
+.lead{font-size:14px;padding:13px 14px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<div class="top">
+  <div>
+    <h1>黄金 XAU/USD · 走势复盘与反转研判</h1>
+    <div style="font-size:12.5px;color:var(--txt2);margin-top:6px">
+      决策仪表盘 &nbsp;|&nbsp; 策略：多头趋势 + 宏观传导 + 技术形态交叉验证（非缠论/波浪专项）
+    </div>
+  </div>
+  <div class="meta">
+    分析时间：2026-11-24 10:20（北京时间）<br>
+    技术口径：COMEX 黄金主力连续（GC）日线 · 11/24 为盘中数据<br>
+    数据源：westock-data 行情/CFTC/ETF 监控、机构研报、公开新闻
+  </div>
+</div>
+
+<!-- ============ HERO ============ -->
+<div class="hero">
+  <div>
+    <div class="px num">3,666.6<small> 美元/盎司</small></div>
+    <div class="chg up num">+0.89% &nbsp;+32.2</div>
+    <div class="sub">
+      伦敦金现货 <span class="num">3,652.5</span>（+0.48%，11-24 10:01）<br>
+      较 1 月历史高点 5,626.8 回撤 <span class="down num">-34.8%</span><br>
+      较 11/20 低点 3,502.9 反弹 <span class="up num">+4.68%</span>
+    </div>
+  </div>
+  <div class="sig">
+    <div class="sigbig">WATCH</div>
+    <div class="sigsub">偏空 · 反弹非反转</div>
+    <div class="ring"><b class="num">37<i>/100 综合评分</i></b></div>
+  </div>
+  <div>
+    <div class="trio">
+      <div><span>参考建仓区</span><strong class="num" style="color:#a5b4fc">3,480–3,550</strong></div>
+      <div><span>反弹目标带</span><strong class="num up">3,900–4,100</strong></div>
+      <div><span>多单止损线</span><strong class="num down">3,440</strong></div>
+    </div>
+    <div class="pos">
+      <b>仓位建议：</b>空仓者保持 <b>0–1 成</b> 观察仓，不追本轮反弹；已持仓者把仓位压到
+      <b>趋势仓以内</b>，用 3,440 收盘价作为移动止损；中长期配置资金按 <b>3,300–3,550</b>
+      分四批建仓，单批不超过计划仓位 1/4，总仓不超组合 <b>10–15%</b>。
+    </div>
+  </div>
+</div>
+
+<!-- ============ 1 核心结论 ============ -->
+<div class="card">
+  <h2>核心结论</h2>
+  <div class="lead">
+    这不是反转，是<b>下跌趋势中的超跌修复</b>。11/23–24 的 3%+ 反弹由空头回补与风险偏好修复驱动，
+    <em>货币条件没有一项转向</em>——美元 104.32 创 19 个月新高、10 年期实际利率 2.77%、12 月加息概率 95%。
+    真正的转折窗口在 <em>12/9 FOMC 的鹰派顶点</em> 与 <em>2027 年 2–3 月的通胀验证</em>，不在本周。
+  </div>
+  <p class="t">
+    <b>为什么不能叫反转？</b>反转需要"价格结构 + 资金结构 + 宏观条件"三者同向改变。当前价格结构是
+    MA5(3,639) &lt; MA10(3,767) &lt; MA20(3,900) 的标准空头排列，现价仍在 MA20 下方 6.0%；
+    资金结构是 CFTC 投机净多连续两周收缩（190,107 → 166,132 手）、SPDR 持仓 11/23 再减 3.14 吨至 1,031.3 吨；
+    宏观条件三项（加息预期、美元、实际利率）无一转向。<b>唯一改善的是技术超卖</b>：RSI 从 11/20 的 23.8
+    回升至 35.0，MACD 负柱连续收敛（-86.9 → -80.6 → -66.8），这是反弹的燃料，不是趋势的转折。
+  </p>
+  <p class="t">
+    <b>但也不必看空到底。</b>3,500 是 2025 年 9 月以来低位、也是历史成交密集区，11/20 放量 32.4 万手
+    探至 3,502.9 后当日收回 3,539，留下长下影——这是本轮第一个有效承接信号。叠加三季度全球央行净购金
+    321 吨（同比 +42%，近五年季度均值 227 吨）、全球实物 ETF 10 月逆势增持 19 吨至 4,275 吨历史新高，
+    <b>底部是一个区域（3,300–3,550），而不是一个点</b>。
+  </p>
+  <div class="g3" style="margin-top:16px">
+    <div class="box"><span>趋势状态</span><b class="down">下跌趋势 · 空头排列</b>
+      <p>MA5 &lt; MA10 &lt; MA20，MACD 零轴下方，DIF -123 仍在创新低</p></div>
+    <div class="box"><span>短期定性</span><b class="hold">技术性反弹（第 2 日）</b>
+      <p>空头回补 + 超卖修复；未收复 MA10(3,767)，反弹结构不完整</p></div>
+    <div class="box"><span>反转概率（1 个月内）</span><b class="num" style="color:#ffa502">20%</b>
+      <p>需 12 月 FOMC 措辞转鸽 + 美元跌破 103 + 收复 3,900 三条件共振</p></div>
+  </div>
+</div>
+
+<!-- ============ 2 数据透视 ============ -->
+<div class="card">
+  <h2>数据透视</h2>
+  <div class="g4">
+    <div class="box"><span>价格位置（40 日区间）</span><b class="num">21.7% 分位</b>
+      <p>区间 3,502.9 – 4,259.0，现价处于下沿附近</p></div>
+    <div class="box"><span>相对均线偏离</span><b class="num" style="font-size:15px">MA5 +0.75%<br>MA20 -5.99%</b>
+      <p>刚收复 5 日线，20 日线压制明显</p></div>
+    <div class="box"><span>日均波幅 ATR14</span><b class="num down">97 美元（约 2.65%）</b>
+      <p>波动率为常态 2 倍以上，仓位需按高波动折算</p></div>
+    <div class="box"><span>RSI14</span><b class="num">35.0</b>
+      <p>11/20 极值 23.8（近两年罕见），已脱离超卖但未回中轴</p></div>
+  </div>
+
+  <div class="g2" style="margin-top:16px">
+    <div>
+      <h3 style="font-size:14px;margin-bottom:12px">量能结构</h3>
+      <ul class="ls">
+        <li><b>下跌是放量的，反弹是缩量的。</b>11/18–11/20 三日成交量 24.0 万 / 20.0 万 / 32.4 万手，
+          均显著高于此前 5 日均量（约 15 万手）；11/23 反弹 25.6 万手属空头回补，11/24 盘中仅 1.8 万手
+          （亚洲时段，不完整）。</li>
+        <li><b>持仓量（OI）大幅萎缩，但这里有换月干扰：</b>326,163 手（10/1）→ 107,337 手（11/24 盘中），
+          降 67%。主力合约 12/29 到期，<b>移仓换月是主因，不能单凭 OI 判断多空离场</b>；
+          可靠的持仓证据是 CFTC 与 ETF（见右表）。可确认的是：净多仓下降里约六成来自多头平仓、
+          四成来自空头新增，属<b>去杠杆叠加轻度看空</b>，而非趋势性做空。</li>
+        <li><b>含义：</b>去杠杆型下跌的特点是"跌得快、反弹也快、但难以形成持续趋势"——
+          这与 2020 年 3 月的形态相似，也解释了为什么 3,500 一触即有大单承接。</li>
+      </ul>
+    </div>
+    <div>
+      <h3 style="font-size:14px;margin-bottom:12px">筹码结构（谁在卖、谁在买）</h3>
+      <table>
+        <tr><th>资金类型</th><th>最新动向</th><th>性质</th></tr>
+        <tr><td>CFTC 投机净多</td><td class="num down">166,132 手<br><small>前周 190,107（-12.6%）</small></td><td>多头减 1.62 万手<br>空头增 0.78 万手</td></tr>
+        <tr><td>SPDR 黄金 ETF</td><td class="num down">1,031.3 吨<br><small>11/23 -3.14 吨</small></td><td>连续净流出</td></tr>
+        <tr><td>全球实物 ETF（10 月）</td><td class="num up">+19 吨 → 4,275 吨</td><td>逆势增持 · 历史新高</td></tr>
+        <tr><td>全球央行（Q3）</td><td class="num up">+321 吨（同比 +42%）</td><td>战略买盘 · 价格不敏感</td></tr>
+        <tr><td>中国央行（10 月）</td><td class="num up">+25.8 吨</td><td>连续 24 个月增持</td></tr>
+      </table>
+      <p class="note">数据源：CFTC 11/17 持仓报告、SPDR 官网、世界黄金协会 Q3 数据、国家外汇管理局（均经公开报道转引，需核实原文）。</p>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 3 图表 ============ -->
+<div class="card">
+  <h2>技术结构（COMEX 黄金主力连续 · 日线）</h2>
+  <div id="kline" class="chart" style="height:430px"></div>
+  <div class="note">
+    绿涨红跌（国际惯例）。均线：MA5 / MA10 / MA20。水平虚线为关键位：3,500（多空分界）、
+    3,959（8/25 高点 4,697.07 → 11/20 低点 3,502.9 的 61.8% 回撤）、4,100（50% 回撤）。
+    11/24 为盘中数据。数据源：westock-data kline fuGC（2026-09-30 至 2026-11-24）。
+  </div>
+  <div class="g2" style="margin-top:16px">
+    <div>
+      <div id="macd" class="chart" style="height:210px"></div>
+      <div class="note">MACD(12,26,9)：DIF -123.3 仍在走低，但柱体连续 3 日收敛（-86.9 → -80.6 → -66.8），形成弱底背离雏形；<b>尚未零轴下方金叉</b>。</div>
+    </div>
+    <div>
+      <div id="rsi" class="chart" style="height:210px"></div>
+      <div class="note">RSI14 由 23.8（11/20）回升至 35.0，脱离极度超卖区；历次黄金底部 RSI 多在 25 以下完成，本次极值条件已满足，但需二次确认不破前低。</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 4 情报面 ============ -->
+<div class="card">
+  <h2>情报面</h2>
+  <div class="g2">
+    <div>
+      <h3 style="font-size:14px;margin-bottom:12px">关键信息（按影响力排序）</h3>
+      <ul class="ls">
+        <li><span class="chip c-neg">强压制</span><b>12 月加息概率 95.1%。</b>10 月 FOMC 纪要"几乎所有与会者"支持进一步加息，
+          理事沃勒主张必要时一次加 50bp。CME FedWatch：12/9 加息 25bp 概率 95.1%–95.9%，50bp 概率 4.1%–4.9%。（11/23 口径）</li>
+        <li><span class="chip c-neg">强压制</span><b>美元指数 104.32，19 个月新高。</b>美元资产仍提供接近 3% 的 10 年期实际收益率，
+          避险资金没有离开美元体系的必要。</li>
+        <li><span class="chip c-neu">异常信号</span><b>实际利率回落没能托住金价。</b>11/16–20 期间 10 年期 TIPS 从 2.92% 回落至 2.77%，
+          金价反而加速跌 8.0%；10/16–30 同样证伪一次。传统"实际利率跌→金价涨"的框架本轮暂时失灵。</li>
+        <li><span class="chip c-neg">短期扰动</span><b>流动性抽离。</b>AI 板块回调引发保证金需求，杠杆基金优先卖出流动性最好的黄金，
+          9/29–10/27 COMEX 管理基金净多减少 12.3%，其中 62.4% 来自多头平仓。</li>
+        <li><span class="chip c-pos">反弹触发</span><b>风险偏好修复 + 超卖 + 空头回补。</b>11/23 纳指 +6.51%，
+          Fed 12 月加 50bp 的极端押注从 15% 降至 4% 附近，2 年期美债收益率回落。</li>
+        <li><span class="chip c-pos">底部逻辑</span><b>央行购金结构性托底。</b>Q3 净购金 321 吨（同比 +42%），
+          高于近五年季度均值 227 吨；中国央行 10 月增持 25.8 吨，连续 24 个月。</li>
+      </ul>
+    </div>
+    <div>
+      <div class="warn">
+        <h3>风险警报（利空一票否决项）</h3>
+        <ul class="ls" style="font-size:12.5px">
+          <li><b>12/9 FOMC 点阵图若上修 2027 年终值</b>，实际利率二次冲高，3,500 大概率失守，
+            下方看 3,300–3,400（新湖期货给出的目标区）。</li>
+          <li><b>黄金的"对冲功能"本轮已失效：</b>9 月底至 11/20 伦敦金跌 14.5%，
+            跌幅超过标普 500 的 9.7%。把它当股票组合保险的人，这次保险没赔。</li>
+          <li><b>续跌触发链：</b>美股再急跌 → 杠杆基金筹现 → 卖出黄金 → 金价破 3,500 → 程序化止损。
+            这个负循环在 11 月已经完整走过一遍。</li>
+          <li><b>波动率风险：</b>ATR 97 美元/日，一周 8–9% 的振幅今年已多次出现。
+            重仓者不是被方向打败，是被波动打败。</li>
+        </ul>
+      </div>
+      <div class="good" style="margin-top:12px">
+        <h3>积极催化（反转的必要条件）</h3>
+        <ul class="ls" style="font-size:12.5px">
+          <li><b>11/25 21:30（北京时间）10 月 PCE</b>——12 月会议前最后一份关键通胀数据，
+            9 月核心 PCE 同比 3.12%，若 10 月核心环比降至 0.2% 以下，加息预期将开始松动。</li>
+          <li><b>12/9 FOMC 的"鹰派顶点"。</b>杰富瑞判断 12 月难以加息 50bp，本次会议
+            大概率是本轮紧缩预期的情绪高点——<b>利空出尽即利好</b>。</li>
+          <li><b>投机净多已降至 166,132 手</b>，仓位不高，一旦出现边际利好，
+            补库空间比 10 月时更大。</li>
+          <li><b>财政硬约束：</b>美国国债总额已超 40 万亿美元（不同统计口径 40.7–41 万亿）、
+            年付息万亿美元量级，实际利率进一步上行的空间被财政成本封顶。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 5 信号归因 ============ -->
+<div class="card">
+  <h2>信号归因 · 37 分是怎么来的</h2>
+  <div class="g2">
+    <div>
+      <div id="radar" class="radar"></div>
+    </div>
+    <div>
+      <table>
+        <tr><th class="nw">维度</th><th>权重</th><th>得分</th><th>主导因素</th></tr>
+        <tr><td class="nw">技术指标</td><td class="num">35%</td><td class="num down">28</td>
+          <td>MA 空头排列 + MACD 零轴下 + 价格处 40 日区间 21.7% 分位</td></tr>
+        <tr><td class="nw">新闻情绪</td><td class="num">20%</td><td class="num down">35</td>
+          <td>12 月加息 95% 定价 + 美联储官员密集鹰派表态</td></tr>
+        <tr><td class="nw">基本面</td><td class="num">25%</td><td class="num hold">60</td>
+          <td>央行购金 +42%、ETF 历史新高 vs 实际利率 2.77% 高位</td></tr>
+        <tr><td class="nw">市场环境</td><td class="num">20%</td><td class="num down">25</td>
+          <td>美元 19 个月新高 + AI 去杠杆抽走流动性</td></tr>
+        <tr><td colspan="2" class="nw"><b>加权综合</b></td><td class="num nw"><b>36.8 ≈ 37</b></td>
+          <td>偏空（35–44 区间）· 对应 WATCH</td></tr>
+      </table>
+      <div style="margin-top:14px">
+        <div class="box">
+          <span>最强看多信号</span>
+          <b style="font-size:14px;line-height:1.6" class="up">3,500 关口放量长下影 + RSI 23.8 极端超卖 + MACD 负柱三日收敛</b>
+          <p>三者叠加意味着"下跌的斜率被打断"，短线反弹胜率高，但只够支撑反弹，不够支撑反转。</p>
+        </div>
+        <div class="box" style="margin-top:10px">
+          <span>最强看空信号</span>
+          <b style="font-size:14px;line-height:1.6" class="down">MA5 &lt; MA10 &lt; MA20 完整空头排列，价格在 MA20 下方 6%</b>
+          <p>趋势层面没有任何一项指标翻多；且 10 年期约 2.8% 的实际收益率给了资金更好的去处。</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 6 作战计划 ============ -->
+<div class="card">
+  <h2>作战计划 · 三种情景</h2>
+  <div class="g3">
+    <div class="scn" style="border-color:rgba(255,165,2,.4)">
+      <h3 class="hold">A. 区间震荡筑底（55%）</h3>
+      <div class="pb">未来 2–6 周 · 最可能路径</div>
+      <ul>
+        <li>12 月如期加息 25bp，但措辞不再加码</li>
+        <li>价格在 <b class="num">3,500–3,900</b> 反复，收敛三角</li>
+        <li>操作：<b>3,500–3,550 分批接，3,850–3,900 减</b>，做区间不做趋势</li>
+        <li>区间下沿跌破收盘 → 无条件执行止损</li>
+      </ul>
+      <div class="barcase"><div class="bar" style="width:55%;background:linear-gradient(90deg,#ffa502,#ffb733)"></div></div>
+    </div>
+    <div class="scn" style="border-color:rgba(255,71,87,.4)">
+      <h3 class="down">B. 破位下探（25%）</h3>
+      <div class="pb">FOMC 点阵图上修 / 美元再创新高</div>
+      <ul>
+        <li>3,500 收盘失守，程序化止损二次踩踏</li>
+        <li>目标 <b class="num">3,300–3,400</b>（增量资金成本线）</li>
+        <li>操作：破 3,500 不抄底，等 3,300–3,400 的<b>缩量止跌</b></li>
+        <li>中长期配置资金在这一档才是真正的"黄金坑"</li>
+      </ul>
+      <div class="barcase"><div class="bar" style="width:25%;background:linear-gradient(90deg,#ff4757,#ff6b7a)"></div></div>
+    </div>
+    <div class="scn" style="border-color:rgba(0,212,170,.4)">
+      <h3 class="up">C. 反转成立（20%）</h3>
+      <div class="pb">三条件共振才成立</div>
+      <ul>
+        <li>① 收复 <b class="num">3,900</b>（MA20 + BOLL 中轨）并站稳 3 日</li>
+        <li>② MACD 零轴下金叉 → 回零轴上方</li>
+        <li>③ 美元跌破 <b class="num">103</b> 且 10 年 TIPS 跌破 2.60%</li>
+        <li>目标 <b class="num">3,959 → 4,100 → 4,200</b>；三条件缺一即视为假突破</li>
+      </ul>
+      <div class="barcase"><div class="bar" style="width:20%;background:linear-gradient(90deg,#00d4aa,#33e0bd)"></div></div>
+    </div>
+  </div>
+
+  <h3 style="font-size:14px;margin:22px 0 10px">分批计划（按资金性质分两套）</h3>
+  <table>
+    <tr><th>类型</th><th>批次</th><th>触发价 / 条件</th><th>比例</th><th>止损</th></tr>
+    <tr><td rowspan="4"><b>中长期配置</b><br><small style="color:var(--txt2)">总仓不超组合 10–15%</small></td>
+      <td>第 1 批</td><td class="num">3,500–3,550（当前区间）</td><td>25%</td><td rowspan="4" class="num down">收盘破 3,280</td></tr>
+    <tr><td>第 2 批</td><td class="num">3,400–3,450</td><td>25%</td></tr>
+    <tr><td>第 3 批</td><td class="num">3,300–3,350</td><td>25%</td></tr>
+    <tr><td>第 4 批</td><td>收复 3,900 后回踩不破</td><td>25%</td></tr>
+    <tr><td rowspan="3"><b>短线博弈</b><br><small style="color:var(--txt2)">反弹交易，非投资</small></td>
+      <td>首笔</td><td>回踩 3,590–3,620 不破（缩量）</td><td>≤30%</td><td rowspan="3" class="num down">3,440</td></tr>
+    <tr><td>加仓</td><td>站稳 3,700 且量能放大至 20 万手以上</td><td>≤40%</td></tr>
+    <tr><td>止盈</td><td class="num">3,850 减一半，3,959 清</td><td>—</td></tr>
+  </table>
+
+  <h3 style="font-size:14px;margin:22px 0 10px">风险控制清单</h3>
+  <div class="g2">
+    <div class="box"><span>失效条件（出现即认错）</span>
+      <p style="font-size:12.5px;color:#c7d0dd">
+      ① 3,500 收盘价失守且次日不收回；<br>
+      ② 美元指数站上 105 且 10 年 TIPS 重回 2.9% 上方；<br>
+      ③ 3,700 反弹不过、且成交量萎缩至 10 万手以下（反弹衰竭）。</p></div>
+    <div class="box"><span>必须盯的 5 个时点</span>
+      <p style="font-size:12.5px;color:#c7d0dd">
+      ① 11/25 21:30 美国 10 月 PCE（北京时间）；<br>
+      ② 12/9 FOMC 决议 + 点阵图（北京时间 12/10 凌晨）；<br>
+      ③ 每周五 CFTC 持仓（看净多是否止跌）；<br>
+      ④ 每日 SPDR 持仓吨数；<br>
+      ⑤ 2027/2 下旬–3 月中旬 通胀方向验证窗。</p></div>
+  </div>
+</div>
+
+<!-- ============ 7 A股映射 ============ -->
+<div class="card">
+  <h2>境内投资者的行动映射</h2>
+  <div class="g2">
+    <div>
+      <table>
+        <tr><th>标的</th><th>11/24 或最近读数</th><th>说明</th></tr>
+        <tr><td>上金所 Au99.99</td><td class="num">788.10 元/克（+0.86%）</td><td>较国际金价溢价 3.6–9 元/克</td></tr>
+        <tr><td>沪金主力</td><td class="num">786.34 元/克（+2.22%）</td><td>期货夜盘反弹幅度大于现货</td></tr>
+        <tr><td>黄金 ETF（如 518880）</td><td class="num down">年内跌超 20%</td><td>11/16 以来华安黄金 ETF 净流出超 35 亿元</td></tr>
+        <tr><td>黄金股（山金国际 000975 / 赤峰黄金 600988）</td>
+          <td class="num up">11/23 +7.93% / +6.26%</td><td>弹性约为金价 2 倍</td></tr>
+        <tr><td>黄金股 ETF（永赢 / 华夏）</td><td class="num up">11/23 +4.97% / +5.06%</td><td>先于金价调整，也可能先于金价企稳</td></tr>
+      </table>
+      <p class="note">数据源：上海黄金交易所 11/24 延时行情、公开报道（中国证券报 11/24、每日经济新闻 11/24）。个股仅为板块代表性举例，非推荐。</p>
+    </div>
+    <div>
+      <ul class="ls">
+        <li><b>弹性排序：黄金股 &gt; 黄金股 ETF &gt; 沪金期货 &gt; 实物黄金 ETF。</b>
+          11/23 金价涨 3.4%，黄金股涨 5–8%，说明市场在博"金价企稳"的预期而不是金价本身。</li>
+        <li><b>但黄金股今年有独立利空：</b>部分国内金矿受停产自查影响，产量低于预期，压低了业绩与估值。
+          2027 年随整改完成、新项目投产，产量回升可能带来"金价修复 + 产量修复"的双击。</li>
+        <li><b>工具选择建议：</b>若只是想吃反弹的弹性，黄金股 ETF 比单一个股更稳；
+          若想做中长期配置，实物黄金 ETF（跟踪 AU9999）没有经营风险，但今年以来的资金流出说明
+          它同样躲不过趋势。想靠"买黄金对冲股票下跌"的人，请先看本轮 14.5% vs 9.7% 的对比。</li>
+        <li><b>汇率是隐藏变量：</b>人民币计价金价 = 美元金价 × 汇率。若美元走弱同时人民币走强，
+          境内金价涨幅会被汇率吃掉一部分，这是境内投资者与海外投资者最大的差异。</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 8 反向声音 ============ -->
+<div class="card">
+  <h2>反向声音 · 市场可能定价错了什么</h2>
+  <ul class="ls">
+    <li><b>"央行购金 = 底部"是半个真理。</b>央行买盘对价格不敏感、周期以年计，它决定<b>底在哪</b>，
+      不决定<b>什么时候涨</b>。研究显示 2022 年 12 月以来，ETF 规模对金价的解释力从 94.1% 降到 9.19%，
+      央行购金解释了 92.78% 的残差——这意味着<b>边际定价权已经从配置盘转给了交易盘</b>。
+      用央行买金去预测下周的行情，是拿长周期的锚去测短周期的浪。</li>
+    <li><b>"实际利率跌就该买黄金"本轮已连续两次证伪。</b>10/16–30 实际利率跌 14bp、金价跌 6.6%；
+      11/16–20 实际利率跌 15bp、金价跌 8.0%。把 TIPS 回落当买入信号的人，这两次都抄在了半山腰。
+      真正的条件不是"实际利率下行"，而是"<b>加息预期见顶</b>"——这两件事的时间差可能有一个季度。</li>
+    <li><b>市场可能低估的：</b>如果 AI 资本开支的故事在 2027 年继续松动，"美股跌 + 长债也救不了 + 美元不强"
+      三者同时出现，海外资金会从"减持美股"升级为"降低整体美元敞口"——那才是黄金真正的大级别机会。
+      高盛 2027 年底 4,650、瑞银 2027/12 5,000、摩根士丹利 2027Q4 5,250 的目标都建立在这个前提上。</li>
+    <li><b>市场可能高估的：</b>"跌了 35% 所以便宜"。金价 3,666 仍高于 2024 年全年均价，
+      相对 2022 年牛市起点仍有数倍涨幅。这是牛市中段的深度回撤，不是熊市末期的估值修复，
+      用"便宜"来论证上涨，逻辑起点就不成立。</li>
+  </ul>
+</div>
+
+<!-- ============ FOOTER ============ -->
+<div class="card">
+  <h2>元信息</h2>
+  <div class="foot">
+    <b>分析时间：</b>2026-11-24 10:20（北京时间）&nbsp;|&nbsp;
+    <b>使用策略：</b>多头趋势（默认）+ 宏观传导（macro-transmission）+ 外汇与大宗商品（forex-commodity）+ 技术形态交叉验证<br>
+    <b>技术口径：</b>COMEX 黄金主力连续（fuGC）日线 40 根，2026-09-30 至 2026-11-24（11/24 为盘中）。
+    指标由本地复算：MA/RSI14(Wilder)/MACD(12,26,9)/BOLL(20,2)/ATR14。<br>
+    <b>数据源分级：</b>一手——上金所行情、CFTC 持仓、SPDR 持仓（经公开报道转引）；
+    非一手——机构研报（中信建投 11/23、高盛 11/16、瑞银 11/19、五矿期货 11/24、新湖期货）、
+    财经媒体（新华社、中国证券报、每日经济新闻），<b>均需核实原文</b>。<br>
+    <b>大盘环境：</b>美股 11/13–20 单周标普 -8.6%、纳指 -10.0%，11/23 因风险偏好修复反弹（纳指 +6.51%）；
+    美元指数 104.32 创 19 个月新高；A 股黄金板块 11/23 同步反弹但整体仍处调整通道。
+    <b>资产层面处于"高风险偏好修复 + 强美元压制"的拉锯期</b>——对黄金而言是反弹窗口，不是趋势拐点。<br>
+    <b>偏差声明：</b>现货与期货报价跨源存在约 10–15 美元差异（11/24 现货 3,652.5 / 期货 3,666.6），
+    本文技术分析统一以 COMEX 期货为口径；"年内跌幅"分两种算法（相对 1 月高点回撤 -34.8%~-37.7%
+    vs 相对 2025 年末收盘约 -14%），不可混用。
+  </div>
+  <div class="disc">
+    <b>免责声明：</b>以上内容基于公开数据和量化分析，仅供参考，不构成投资建议。市场有风险，投资需谨慎。
+    任何投资决策应结合个人风险承受能力、资金状况和投资目标独立判断，必要时咨询持牌专业机构。过往表现不预示未来收益。
+  </div>
+</div>
+
+</div>
+
+<script>
+var M = {"dates":["2026-09-30","2026-10-01","2026-10-02","2026-10-05","2026-10-06","2026-10-07","2026-10-08","2026-10-09","2026-10-12","2026-10-13","2026-10-14","2026-10-15","2026-10-16","2026-10-19","2026-10-20","2026-10-21","2026-10-22","2026-10-23","2026-10-26","2026-10-27","2026-10-28","2026-10-29","2026-10-30","2026-11-02","2026-11-03","2026-11-04","2026-11-05","2026-11-06","2026-11-09","2026-11-10","2026-11-11","2026-11-12","2026-11-13","2026-11-16","2026-11-17","2026-11-18","2026-11-19","2026-11-20","2026-11-23","2026-11-24"],"ohlc":[[4216.2,4189.1,4178.2,4251.1],[4190.1,4207.8,4169.4,4222.8],[4204.6,4172.1,4153.8,4259.0],[4169.4,4167.6,4150.4,4198.9],[4169.2,4192.7,4130.7,4212.4],[4195.0,4136.7,4091.2,4197.8],[4139.9,4158.3,4128.1,4170.7],[4159.7,4220.3,4156.1,4233.7],[4220.8,4195.9,4178.1,4242.3],[4195.5,4184.2,4169.7,4224.8],[4184.2,4127.3,4095.0,4193.5],[4128.3,4192.5,4120.9,4197.7],[4192.1,4186.7,4167.5,4220.4],[4185.0,4160.3,4155.6,4211.2],[4162.4,4142.5,4130.1,4174.9],[4143.4,4159.5,4122.3,4160.6],[4159.0,4039.8,4036.8,4164.3],[4042.2,4010.0,3989.1,4050.2],[4012.2,4031.0,3990.9,4044.0],[4032.8,4073.1,4001.6,4079.4],[4073.6,4081.2,4036.9,4097.2],[4081.4,4033.3,4016.3,4081.7],[4033.6,3884.9,3879.3,4038.2],[3890.0,3956.6,3889.0,3980.8],[3960.5,3940.2,3904.1,3981.7],[3940.8,4072.2,3928.2,4081.2],[4075.4,4097.9,4067.0,4155.8],[4098.5,4079.5,4035.1,4116.2],[4074.3,4149.5,4062.5,4157.7],[4149.0,4040.5,4020.8,4156.2],[4043.7,3994.3,3989.6,4074.7],[3994.0,3881.7,3856.7,4005.9],[3883.3,3887.6,3871.1,3927.2],[3869.7,3859.0,3835.2,3904.3],[3859.5,3851.9,3839.2,3894.0],[3855.2,3727.8,3721.8,3859.3],[3730.3,3627.9,3620.6,3759.5],[3633.8,3539.0,3502.9,3638.1],[3570.5,3634.4,3552.3,3691.0],[3636.4,3666.6,3618.5,3676.7]],"close":[4189.1,4207.8,4172.1,4167.6,4192.7,4136.7,4158.3,4220.3,4195.9,4184.2,4127.3,4192.5,4186.7,4160.3,4142.5,4159.5,4039.8,4010.0,4031.0,4073.1,4081.2,4033.3,3884.9,3956.6,3940.2,4072.2,4097.9,4079.5,4149.5,4040.5,3994.3,3881.7,3887.6,3859.0,3851.9,3727.8,3627.9,3539.0,3634.4,3666.6],"ma5":[null,null,null,null,4185.9,4175.4,4165.5,4175.1,4180.8,4179.1,4177.2,4184.0,4177.3,4170.2,4161.9,4168.3,4137.8,4102.4,4076.6,4062.7,4047.0,4045.7,4020.7,4005.8,3979.2,3977.4,3990.4,4029.3,4067.9,4087.9,4072.3,4029.1,3990.7,3932.6,3894.9,3841.6,3790.8,3721.1,3676.2,3639.1],"ma10":[null,null,null,null,null,null,null,null,null,4182.5,4176.3,4174.8,4176.2,4175.5,4170.5,4172.8,4160.9,4139.9,4123.4,4112.3,4107.7,4091.7,4061.6,4041.2,4021.0,4012.2,4018.0,4025.0,4036.8,4033.6,4024.9,4009.7,4010.0,4000.2,3991.4,3957.0,3910.0,3855.9,3804.4,3767.0],"ma20":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,4147.4,4142.0,4133.2,4118.9,4108.3,4095.7,4092.5,4089.5,4082.4,4080.1,4072.9,4066.3,4050.7,4035.8,4020.7,4006.2,3984.6,3964.0,3940.5,3920.6,3900.3],"vol":[152179,127757,164881,109640,119331,157784,144308,130552,100244,121310,186260,155223,135074,117298,153429,143504,202885,173280,119019,132510,143669,138508,230038,166666,157136,226987,209211,166431,179796,181306,123606,214408,151010,161618,156750,240473,199890,323896,256405,18138],"rsi":[null,100.0,87.2,85.7,87.0,71.1,73.2,78.0,72.5,69.9,59.1,65.6,64.6,60.2,57.3,59.3,43.7,40.9,43.7,48.9,49.9,44.5,32.8,40.9,39.7,51.8,53.7,52.1,57.4,48.4,45.2,38.5,39.0,37.4,37.0,30.7,26.7,23.8,32.4,35.0],"dif":[0.0,1.5,-0.2,-1.9,-1.2,-5.1,-6.4,-2.3,-1.1,-1.1,-5.6,-3.8,-2.9,-4.2,-6.6,-7.1,-16.9,-26.8,-32.6,-33.4,-32.9,-36.1,-49.9,-54.5,-58.8,-50.9,-42.2,-36.3,-25.7,-25.8,-29.2,-40.6,-48.5,-56.5,-62.7,-76.7,-94.8,-114.9,-121.8,-123.3],"dea":[0.0,0.3,0.2,-0.2,-0.4,-1.3,-2.4,-2.4,-2.1,-1.9,-2.6,-2.9,-2.9,-3.1,-3.8,-4.5,-7.0,-10.9,-15.3,-18.9,-21.7,-24.6,-29.6,-34.6,-39.5,-41.8,-41.8,-40.7,-37.7,-35.3,-34.1,-35.4,-38.0,-41.7,-45.9,-52.1,-60.6,-71.5,-81.5,-89.9],"macd":[0.0,2.4,-0.8,-3.3,-1.5,-7.5,-8.0,0.0,2.0,1.6,-5.9,-1.9,-0.0,-2.1,-5.6,-5.2,-19.9,-31.7,-34.6,-28.9,-22.5,-23.0,-40.6,-39.8,-38.7,-18.4,-0.7,8.9,24.1,19.1,9.8,-10.4,-21.0,-29.6,-33.5,-49.3,-68.3,-86.9,-80.6,-66.8]};
+(function(){
+  var dates = M.dates;
+  var C = {
+    up:'#00d4aa', down:'#ff4757', ma5:'#f6e58d', ma10:'#7ed6df', ma20:'#c792ea',
+    axis:'#94a3b8', line:'#2d2d44', accent:'#667eea'
+  };
+  var axisCommon = {
+    axisLine:{lineStyle:{color:C.line}},
+    axisLabel:{color:C.axis,fontSize:10},
+    splitLine:{lineStyle:{color:'rgba(45,45,68,.55)'}}
+  };
+
+  // ---- K线 + 均线 + 量能 ----
+  var k = echarts.init(document.getElementById('kline'));
+  k.setOption({
+    animation:false,
+    tooltip:{trigger:'axis',axisPointer:{type:'cross'},
+      backgroundColor:'rgba(15,15,35,.94)',borderColor:'#33334f',textStyle:{color:'#e2e8f0',fontSize:11}},
+    legend:{data:['日K','MA5','MA10','MA20'],textStyle:{color:C.axis,fontSize:11},top:0,itemGap:14},
+    axisPointer:{link:[{xAxisIndex:'all'}]},
+    grid:[{left:58,right:92,top:34,height:'56%'},{left:58,right:92,top:'72%',height:'15%'}],
+    xAxis:[
+      {type:'category',data:dates,gridIndex:0,boundaryGap:true,
+       axisLine:{lineStyle:{color:C.line}},axisLabel:{show:false},
+       splitLine:{show:false},axisTick:{show:false}},
+      {type:'category',data:dates,gridIndex:1,boundaryGap:true,
+       axisLine:{lineStyle:{color:C.line}},
+       axisLabel:{color:C.axis,fontSize:10,formatter:function(v){return v.slice(5);}},
+       splitLine:{show:false},axisTick:{show:false}}
+    ],
+    yAxis:[
+      {scale:true,min:3470,gridIndex:0,axisLine:{show:false},
+       axisLabel:{color:C.axis,fontSize:10},splitLine:{lineStyle:{color:'rgba(45,45,68,.55)'}},
+       axisPointer:{label:{backgroundColor:'#33334f'}}},
+      {scale:true,gridIndex:1,axisLine:{show:false},axisLabel:{show:false},splitLine:{show:false}}
+    ],
+    dataZoom:[
+      {type:'inside',xAxisIndex:[0,1],start:0,end:100},
+      {type:'slider',xAxisIndex:[0,1],bottom:2,height:14,
+       borderColor:C.line,fillerColor:'rgba(102,126,234,.14)',
+       textStyle:{color:C.axis,fontSize:10},handleStyle:{color:C.accent}}
+    ],
+    series:[
+      {name:'日K',type:'candlestick',data:M.ohlc,
+       itemStyle:{color:C.up,color0:C.down,borderColor:C.up,borderColor0:C.down},
+       markLine:{symbol:'none',silent:true,
+         label:{color:C.axis,fontSize:10,position:'end'},
+         data:[
+           {yAxis:3500,name:'支撑',lineStyle:{color:'#ff4757',type:'dashed',width:1.2,opacity:.9},
+            label:{formatter:'3,500 多空分界',color:'#ff8a94',position:'end'}},
+           {yAxis:3959,name:'阻力1',lineStyle:{color:'#ffa502',type:'dashed',width:1,opacity:.75},
+            label:{formatter:'3,959 (61.8%)',color:'#ffc04d',position:'end'}},
+           {yAxis:4100,name:'阻力2',lineStyle:{color:'#ffa502',type:'dotted',width:1,opacity:.6},
+            label:{formatter:'4,100 (50%)',color:'#ffc04d',position:'end'}}
+         ]}},
+      {name:'MA5',type:'line',data:M.ma5,smooth:true,symbol:'none',
+       lineStyle:{width:1.4,color:C.ma5},itemStyle:{color:C.ma5}},
+      {name:'MA10',type:'line',data:M.ma10,smooth:true,symbol:'none',
+       lineStyle:{width:1.4,color:C.ma10},itemStyle:{color:C.ma10}},
+      {name:'MA20',type:'line',data:M.ma20,smooth:true,symbol:'none',
+       lineStyle:{width:1.6,color:C.ma20},itemStyle:{color:C.ma20}},
+      {name:'成交量',type:'bar',xAxisIndex:1,yAxisIndex:1,data:M.vol,
+       itemStyle:{color:function(p){
+         var o = M.ohlc[p.dataIndex];
+         return o[1] >= o[0] ? 'rgba(0,212,170,.55)' : 'rgba(255,71,87,.55)';
+       }}}
+    ]
+  });
+
+  // ---- MACD ----
+  var mc = echarts.init(document.getElementById('macd'));
+  mc.setOption({
+    animation:false,
+    title:{text:'MACD(12,26,9)',left:0,top:0,textStyle:{color:C.axis,fontSize:11,fontWeight:'normal'}},
+    tooltip:{trigger:'axis',backgroundColor:'rgba(15,15,35,.94)',borderColor:'#33334f',
+      textStyle:{color:'#e2e8f0',fontSize:11}},
+    legend:{data:['DIF','DEA','MACD'],textStyle:{color:C.axis,fontSize:10},right:0,top:0,itemGap:10},
+    grid:{left:52,right:16,top:30,bottom:26},
+    xAxis:{type:'category',data:dates,axisLine:{lineStyle:{color:C.line}},
+      axisLabel:{color:C.axis,fontSize:10,formatter:function(v){return v.slice(5);}},
+      axisTick:{show:false}},
+    yAxis:{scale:true,axisLine:{show:false},axisLabel:{color:C.axis,fontSize:10},
+      splitLine:{lineStyle:{color:'rgba(45,45,68,.5)'}}},
+    series:[
+      {name:'MACD',type:'bar',data:M.macd,
+       itemStyle:{color:function(p){return p.value>=0?'rgba(0,212,170,.6)':'rgba(255,71,87,.6)';}}},
+      {name:'DIF',type:'line',data:M.dif,symbol:'none',lineStyle:{width:1.3,color:'#f6e58d'}},
+      {name:'DEA',type:'line',data:M.dea,symbol:'none',lineStyle:{width:1.3,color:'#7ed6df'}}
+    ]
+  });
+
+  // ---- RSI ----
+  var rs = echarts.init(document.getElementById('rsi'));
+  rs.setOption({
+    animation:false,
+    title:{text:'RSI14',left:0,top:0,textStyle:{color:C.axis,fontSize:11,fontWeight:'normal'}},
+    tooltip:{trigger:'axis',backgroundColor:'rgba(15,15,35,.94)',borderColor:'#33334f',
+      textStyle:{color:'#e2e8f0',fontSize:11}},
+    grid:{left:52,right:16,top:30,bottom:26},
+    xAxis:{type:'category',data:dates,axisLine:{lineStyle:{color:C.line}},
+      axisLabel:{color:C.axis,fontSize:10,formatter:function(v){return v.slice(5);}},
+      axisTick:{show:false}},
+    yAxis:{min:0,max:100,axisLine:{show:false},axisLabel:{color:C.axis,fontSize:10},
+      splitLine:{lineStyle:{color:'rgba(45,45,68,.5)'}}},
+    series:[{
+      name:'RSI14',type:'line',data:M.rsi,symbol:'none',
+      lineStyle:{width:1.6,color:'#c792ea'},
+      areaStyle:{color:'rgba(199,146,234,.12)'},
+      markLine:{symbol:'none',silent:true,
+        label:{color:C.axis,fontSize:9,position:'insideEndTop'},
+        data:[
+          {yAxis:70,lineStyle:{color:'rgba(255,71,87,.6)',type:'dashed',width:1},label:{formatter:'70'}},
+          {yAxis:30,lineStyle:{color:'rgba(0,212,170,.6)',type:'dashed',width:1},label:{formatter:'30'}}
+        ]}
+    }]
+  });
+
+  // ---- 雷达 ----
+  var rd = echarts.init(document.getElementById('radar'));
+  rd.setOption({
+    animation:false,
+    tooltip:{backgroundColor:'rgba(15,15,35,.94)',borderColor:'#33334f',
+      textStyle:{color:'#e2e8f0',fontSize:11}},
+    radar:{
+      center:['50%','54%'],radius:'64%',
+      indicator:[
+        {name:'技术指标',max:100},
+        {name:'新闻情绪',max:100},
+        {name:'基本面',max:100},
+        {name:'市场环境',max:100}
+      ],
+      axisName:{color:C.axis,fontSize:11},
+      splitLine:{lineStyle:{color:'rgba(45,45,68,.85)'}},
+      splitArea:{areaStyle:{color:['rgba(26,26,46,.35)','rgba(26,26,46,.12)']}},
+      axisLine:{lineStyle:{color:'rgba(45,45,68,.85)'}}
+    },
+    series:[{
+      type:'radar',
+      data:[
+        {name:'当前评分',value:[28,35,60,25],
+         lineStyle:{color:'#ffa502',width:2},
+         itemStyle:{color:'#ffa502'},
+         areaStyle:{color:'rgba(255,165,2,.22)'}},
+        {name:'中性基准(50)',value:[50,50,50,50],
+         lineStyle:{color:'rgba(148,163,184,.5)',width:1,type:'dashed'},
+         itemStyle:{color:'rgba(148,163,184,.5)'},
+         areaStyle:{color:'rgba(148,163,184,.06)'}}
+      ]
+    }]
+  });
+
+  window.addEventListener('resize', function(){
+    k.resize(); mc.resize(); rs.resize(); rd.resize();
+  });
+})();
+</script>
+</body>
+</html>
