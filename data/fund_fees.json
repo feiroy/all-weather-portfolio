@@ -430,6 +430,33 @@
   "size": 10678711162.01,
   "type": "指数型-固收"
  },
+ "006075": {
+  "buy_rate": 0.0,
+  "buy_rate_raw": 0.0,
+  "code": "006075",
+  "company": "博时基金",
+  "exchange": false,
+  "fetched_at": "2026-12-13",
+  "inception": "2012-05-15",
+  "manager": "万琼",
+  "min_buy": 10.0,
+  "name": "博时标普500ETF联接C",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": null,
+    "min_days": 7,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中高",
+  "size": 1243166238.67,
+  "type": "指数型-海外股票"
+ },
  "006131": {
   "buy_rate": 0.0,
   "buy_rate_raw": 0.0,
@@ -1143,6 +1170,43 @@
   "risk": "中低",
   "size": 9378230347.98,
   "type": "指数型-固收"
+ },
+ "161125": {
+  "buy_rate": 0.0012,
+  "buy_rate_raw": 0.012,
+  "code": "161125",
+  "company": "易方达基金",
+  "exchange": false,
+  "fetched_at": "2026-12-13",
+  "inception": "2016-11-14",
+  "manager": "刘依姗",
+  "min_buy": 10.0,
+  "name": "易方达标普500指数人民币A",
+  "redeem": [
+   {
+    "max_days": 7,
+    "min_days": 0,
+    "rate": 0.015
+   },
+   {
+    "max_days": 365,
+    "min_days": 7,
+    "rate": 0.005
+   },
+   {
+    "max_days": 730,
+    "min_days": 365,
+    "rate": 0.0025
+   },
+   {
+    "max_days": null,
+    "min_days": 730,
+    "rate": 0.0
+   }
+  ],
+  "risk": "中高",
+  "size": 1525966041.52,
+  "type": "指数型-海外股票"
  },
  "270042": {
   "buy_rate": 0.0013,
