@@ -14,6 +14,35 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- 前端版本自愈：dist 重新构建后，还开着的旧页面自己刷一次。
+         以前每次改完前端都要用户「强刷」才生效，2026-12-13 一晚上因此误判了三次
+         （页面上看到的是上一版 JS，数据/交互都已经改了）。这段脚本随 index.html 走
+         （index.html 是 no-cache，每次回源校验），所以旧页面切回来就会自己跟上新构建。 -->
+    <script>
+      (function () {
+        var KEY = 'aw-build'
+        function check() {
+          fetch('/api/build', { cache: 'no-store' })
+            .then(function (r) { return r.json() })
+            .then(function (d) {
+              if (!d || !d.build) return
+              var old = null
+              try { old = localStorage.getItem(KEY) } catch (e) { return }   // 无痕模式：不折腾
+              try { localStorage.setItem(KEY, d.build) } catch (e) { return }
+              // 第一次（old 为空）只记录不刷：那时页面本来就是这一版。
+              // 正在输入框里打字时也别刷（记账户/调仓表单会丢输入），下次切回来再说。
+              var typing = document.activeElement
+              typing = typing && /^(INPUT|TEXTAREA|SELECT)$/.test(typing.tagName)
+              if (old && old !== d.build && !typing) location.reload()
+            })
+            .catch(function () { /* 接口挂了不影响用，下次切回来再试 */ })
+        }
+        check()
+        document.addEventListener('visibilitychange', function () {
+          if (!document.hidden) check()
+        })
+      })()
+    </script>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

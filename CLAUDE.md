@@ -177,6 +177,8 @@ allweather/
   strategy_b.py     backtest_b 向后兼容包装
   risk.py           逆波动率 / 分层风险平价 / 趋势过滤
   stats.py          指标 / Bootstrap / D_excess
+  indicators.py     技术指标（均线 / MACD / RSI / BOLL / 九转，纯函数，只吃 close）
+  fund_watch.py     基金检索的「检索池」：查过的全部记下（data/fund_watch.json），只在「更新数据」/ 每小时自动更新时一并拉；页面不联网
   reports.py        控制台输出
   charts.py         8 张 matplotlib 图表
   excel_export.py   Excel 报告

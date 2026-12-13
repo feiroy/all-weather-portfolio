@@ -19,7 +19,8 @@ export const CHART = {
 }
 
 // 多序列对比：第一条用主深蓝，其余避开红绿（涨红跌绿只用于柱 / 买卖标记，不用于折线）
-export const SERIES_COLORS = ['#1E40AF', '#F59E0B', '#8B5CF6', '#0EA5E9', '#64748B', '#EC4899']
+// 顺序即取值顺序：基金详情页的 MA20/MA60/DIF/DEA 各占一个，不许和图例里别的线撞色
+export const SERIES_COLORS = ['#1E40AF', '#F59E0B', '#8B5CF6', '#0EA5E9', '#64748B', '#EC4899', '#7C3AED']
 
 // 数据点圆点半径：与 iframe 买卖点图逐条同规则 r = clamp(step * 0.12, 1, 3.5)，
 // step = 绘图区宽度 / 可见点数。点稀疏时点大、密集时自动缩到 1px，不会糊成一片。

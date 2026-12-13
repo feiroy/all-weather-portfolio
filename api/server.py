@@ -38,6 +38,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "streamlit_app"))
 
 from allweather import accounts as AC  # noqa: E402
+from allweather import fund_watch as FW  # noqa: E402
 from allweather import holdings as HG  # noqa: E402
 from allweather import strategies as ST  # noqa: E402
 from allweather.chart_html import pnl_chart_html, trend_chart_data, trend_chart_html, trend_sma  # noqa: E402
@@ -1559,13 +1560,22 @@ async def fund_fee(request: Request):
 def _fund_detail(code: str, fresh: bool) -> tuple[dict, int]:
     """基金检索详情的同步实现（整段跑在线程池里，别占事件循环）。
 
-    **默认不联网**（`fresh=0`）：只读 `fund_lookup` 的本地净值缓存，落后就回
-    `stale=true` + 最后净值日，由页面给一个「补到最新」按钮。原因是 2026-11-19 的
-    口径 —— 页面打开不该偷偷联网（用户：「拉数据不是更新数据按钮里做吗」）；
-    基金检索是「查任意一只」，不可能全量预拉，所以保留**用户显式点一下**才联网的出口。
+    **默认不联网**（`fresh=0`）：只读本地净值缓存，落后就回 `stale=true` + 最后净值日，
+    由页面给一个「补到最新」按钮。原因是 2026-11-19 的口径 —— 页面打开不该偷偷联网
+    （用户：「拉数据不是更新数据按钮里做吗」）。也**不许**起后台线程替页面补（等同被禁的
+    `_kick_nav`；2026-12-13 曾这样做过一次，已撤回）。
+
+    「查过的都是最新」靠检索池（`allweather/fund_watch.py`）：每次打开记一笔（只写本地），
+    「更新数据」按钮和交易日每小时的自动更新把池子里的一起补（`_refresh_fund_nav`）。
     """
     ok, msg = FL.ensure_fresh(code) if fresh else (True, "")
-    nv = FL.build_nav(code)
+    # 「查过就自动跟」：每次打开都记一笔名单（只写本地 JSON，不联网），
+    # 「更新数据」（手动 + 每小时自动）会把它一起补到最新（allweather/fund_watch.py）。
+    FW.touch(code)
+    # 净值来源：项目自带的净值明细（10 只策略 ETF）优先，其余回落 fund_lookup 缓存 ——
+    # 与持仓页 `holdings.nav_series` 同一份实现，避免同一只基金在两个页面给出不同的净值
+    # （2026-12-13：511220 持仓页 10.4358、检索页 10.4207，差的就是两份缓存）。
+    nv = HG.nav_series(code)
     if nv is None or not len(nv):
         return {"error": msg or "本地没有这只基金的净值，点「补到最新」拉一次"}, 404
     # 基础信息 + 费率：基金规模/类型/成立/经理/公司/风险 + 申赎费（页面「基金检索」详情展示）
@@ -1581,12 +1591,18 @@ def _fund_detail(code: str, fresh: bool) -> tuple[dict, int]:
             "profile": FEES.profile_text(code, fr) if fr else "",
             "buy_rate": fr.get("buy_rate"), "buy_rate_raw": fr.get("buy_rate_raw"),
             "redeem": fr.get("redeem") or [], "min_buy": fr.get("min_buy")}
+    # 落后判断与持仓页同一套（`holdings.nav_freshness`）：有内置明细的代码直接算新鲜，
+    # 场外按 `nav_target` 比；不再用 `FL.is_stale` 的「1 小时宽限」——那是给
+    # 「要不要再打一次接口」用的，页面上提示「净值只到哪天」不该被宽限吃掉。
     try:
-        stale = bool(FL.is_stale(code))
+        _nav_day, stale = HG.nav_freshness(code)
     except Exception:  # noqa: BLE001  判断不了新鲜度不影响看图
         stale = False
+    # 技术指标（均线 / MACD）：与 dates 逐行对齐，日线算完再由前端随主序列聚合到月/年，
+    # 不能先聚合再算 —— 那会把「20 日均线」悄悄变成「20 月均线」（同 chart_html.trend_chart_data）。
+    from allweather import indicators as IND
     return {"code": code, "name": FL.fund_name(code) or code, "msg": msg, "ok": bool(ok), "meta": meta,
-            "stale": stale, "nav_last": f"{nv.index[-1]:%Y-%m-%d}",
+            "stale": stale, "nav_last": f"{nv.index[-1]:%Y-%m-%d}", "ind": IND.payload(nv),
             # 场内/场外与持仓里「买卖单位」同一套判断：fund_lookup 的申购表优先，
             # 查不到再按代码兜底（0 开头场外、5/15/16 开头场内），不在这里另立规则
             "otc": HG.default_unit(code) == "份额",
@@ -1663,23 +1679,73 @@ def _refresh_fund_nav() -> list[str]:
     `fetch_all` / `update_nav_detail` 管的是行情和场内净值，场外基金的净值（fund_lookup
     那套 CSV）原来在任何按钮后面都没人拉：用户点无数次「更新数据」，000217 的净值还是
     三周前那份，图就一直是一条平线（2026-11-16）。有自带 nav_detail 的场内标直接跳过。
+
+    2026-12-13 起名单多了「基金检索里查过的」：`/api/market/fund/{code}` 每打开一次就
+    `fund_watch.touch` 记一笔，这里一并补到最新（用户：「保证每次看都是最新的」）。
+    两类代码的失败处理不同 —— 账户基金缺了算更新失败（`_nav_gap` 判据），
+    查过的基金缺了只报一条汇总，不能因为它把整趟更新标成 failed（查过一只清盘基金
+    不该让状态天天红）。
     """
     try:
         import fund_lookup as FL
     except Exception:  # noqa: BLE001
         return []
+    acct = _fund_codes()
+    acct_set = set(acct)
+    watch = [c for c in FW.codes() if c not in acct_set]
+    watch_set = set(watch)
     out, stuck = [], []
-    for code in _fund_codes():
+    for code in list(acct) + watch:
         if HG.nav_detail_series(code) is not None:      # 项目自带明细，归 update_nav_detail 管
             continue
+        tracked = code in watch_set
         try:
             ok, msg = FL.ensure_fresh(code)
         except Exception as e:  # noqa: BLE001
             ok, msg = False, str(e)[:80]
+        if tracked:
+            # 连续失败到上限（已清盘 / 后端收费份额）就不再自动试，别每小时白打一次接口
+            FW.mark(code, ok, msg)
         if not ok:
-            stuck.append(f"{code} 净值没更新上：{msg[:80]}")
+            if not tracked:
+                stuck.append(f"{code} 净值没更新上：{msg[:80]}")
+    _UPD["watch"] = _watch_note()
     out.extend(stuck)
     return out
+
+
+def _watch_note(now: pd.Timestamp | None = None) -> str:
+    """更新弹窗 / 自动更新日志里「检索池」那一行：按缓存末日对 `nav_target` 数缺几只。
+
+    **只用于展示，不进 `_nav_gap`**：自动更新的 ok / incomplete / failed 只看账户基金 ——
+    查过一只清盘基金不该让状态天天红；而且「拉成功但净值还是旧的」不会累计失败次数，
+    进了判据就可能永远 incomplete。只读本地文件，不联网。
+    """
+    try:
+        import fund_lookup as FL
+    except Exception:  # noqa: BLE001
+        return ""
+    rows = FW.load()
+    if not rows:
+        return ""
+    stopped_set = {str(r["code"]) for r in rows if int(r.get("fail") or 0) >= FW.MAX_FAIL}
+    behind, stopped = [], []
+    for r in rows:
+        c = str(r["code"])
+        try:
+            if HG.nav_detail_series(c) is not None:     # 策略 ETF 归 update_nav_detail
+                continue
+            d = FL.load_cached(c)
+            late = d is None or d.empty or d.index[-1] < FL.nav_target(c, now)
+        except Exception:  # noqa: BLE001  单只判断不了就跳过，不影响汇总
+            continue
+        if late:
+            (stopped if c in stopped_set else behind).append(c)
+    parts = [f"检索池 {len(rows)} 只"]
+    parts.append(f"缺 {len(behind)} 只（{', '.join(behind[:4])}）" if behind else "全部已到最新")
+    if stopped:
+        parts.append(f"{len(stopped)} 只连续拉不到、已停止自动拉（{', '.join(stopped[:3])}）")
+    return "，".join(parts)
 
 
 def _is_exchange(code: str) -> bool:
@@ -1869,7 +1935,10 @@ def _auto_slot(now: pd.Timestamp) -> str:
 
 
 def _nav_gap(now: pd.Timestamp | None = None) -> list[str]:
-    """场外基金里，缓存末日还不到「该有的那天」的代码。
+    """账户里的场外基金，缓存末日还不到「该有的那天」的代码。
+
+    检索池（`fund_watch`）**不在这里**：它每趟更新都会被拉，但缺了只在 `_watch_note` 里展示，
+    不决定自动更新的成败（清盘基金 / 拉到了但还是旧的，都不该让状态一直红）。
 
     「该有的那天」= `fund_lookup.nav_target`：工作日 21 点后算当天，之前算上一个工作日；
     QDII 再往前推一个交易日。所以 18 点跑不会因为「今天还没公布」被误判成失败，21 点后
@@ -1943,7 +2012,11 @@ def _auto_run(now: pd.Timestamp) -> None:
                 "errors": errs[:6], "gap": gap[:8], "gap_n": len(gap), "target": tgt})
     tail = (f"缺 {len(gap)} 只（{', '.join(gap[:4])}）· 应至 {tgt}" if gap
             else f"净值已齐 · 至 {tgt}")
-    line = f"[auto] {at} 整点更新：{state}，{tail}" + (f"，{len(errs)} 条提示" if errs else "")
+    # 检索名单（关注的那些）单独一条：它们不影响上面 ok/incomplete/failed 的判定
+    watch = _UPD.get("watch") or ""
+    line = (f"[auto] {at} 整点更新：{state}，{tail}"
+            + (f"，{len(errs)} 条提示" if errs else "")
+            + (f"；{watch}" if watch else ""))
     print(line)
     try:
         with AUTO_HIST.open("a", encoding="utf-8") as fh:
@@ -2152,6 +2225,24 @@ async def selftest(request: Request):
     return J(await run_in_threadpool(_run))
 
 
+def _build_id() -> str:
+    """前端构建号 = `web/dist/index.html` 的哈希。重新 `npm run build` 就变。
+
+    给页面自愈用（`web/index.html` 里那段内联脚本）：旧页面切回来发现有新构建就自己刷，
+    不用用户记着「强刷」（2026-12-13 连续三次因为跑着旧 JS 误判「没改」）。
+    """
+    idx = DIST / "index.html"
+    try:
+        return hashlib.sha1(idx.read_bytes()).hexdigest()[:12]
+    except Exception:  # noqa: BLE001  还没构建过
+        return "0"
+
+
+async def build_info(request: Request):
+    """前端构建号：`/api/build` → `{"build": "a1b2c3d4e5f6"}`。只读文件，不联网。"""
+    return J({"build": _build_id()})
+
+
 async def update(request: Request):
     # 看门狗：任务跑在后台线程里，网络挂住时它永远不会走到 finally，running 一直是 True ——
     # 前端那个按钮就会一直转圈、点不动，只能重启服务（2026-11-11 用户遇到的就是这个）。
@@ -2173,7 +2264,9 @@ async def update(request: Request):
               # 规则在 fund_lookup.expected_nav_date：交易日 21:00 后算当天，否则算上一交易日。
               "nav_expected": f"{FL.expected_nav_date():%Y-%m-%d}",
               "nav_hint": "交易日 21:00 后陆续公布当日净值，QDII（标普500/原油/港股）晚一天",
-              "auto": {**auto, "at_time": _hours_label(), "gap_n": len(auto.get("gap") or [])}})
+              "auto": {**auto, "at_time": _hours_label(), "gap_n": len(auto.get("gap") or [])},
+              # 检索池（基金检索里查过的）齐没齐：只展示，不影响 ok/incomplete（见 _watch_note）
+              "watch": _UPD.get("watch") or ""})
 
 
 # ------------------------------------------------------------------ 密码
@@ -2198,7 +2291,12 @@ class Auth(BaseHTTPMiddleware):
         p = request.url.path
         if _PW and p.startswith("/api/") and p != "/api/login" and request.cookies.get("aw") != _TOKEN:
             return J({"error": "需要登录", "login": True}, 401)
-        return await call_next(request)
+        resp = await call_next(request)
+        # 接口响应一律不进浏览器缓存：净值 / 持仓这类 GET 被缓存住，就会出现
+        # 「明明更过了，页面还是旧数」（2026-12-13 排查 008163 时的另一半原因）。
+        if p.startswith("/api/"):
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
 
 
 async def spa(request: Request):
@@ -2256,6 +2354,7 @@ routes = [
     Route("/api/market/fund/{code}/fee", fund_fee),
     Route("/api/acct/{aid}/export", export_report),
     Route("/api/update", update, methods=["GET", "POST"]),
+    Route("/api/build", build_info),
     Route("/api/selftest", selftest),
 ]
 if (DIST / "assets").exists():
@@ -2274,6 +2373,10 @@ def _warm_up() -> None:
     try:
         _portfolio(AC.last() or "main")
     except Exception:  # noqa: BLE001  预热失败不影响正事
+        pass
+    try:
+        _UPD.setdefault("watch", _watch_note())       # 检索池状态：只读本地缓存，不联网
+    except Exception:  # noqa: BLE001
         pass
 
 

@@ -11,6 +11,10 @@ async function req(url, opt = {}) {
   return d
 }
 
+// 注意：这是 stale-while-revalidate —— 命中缓存时**立刻返回上次的结果**，后台那次
+// `refresh()` 的返回值被丢掉。所以「会被更新数据 / 打开即补改掉」的接口（基金净值、
+// 持仓、回测）重读时必须传 `{ fresh: true }`，否则页面永远停在打开那一刻，
+// 而服务端日志里明明能看到请求（2026-12-13 排查 000001/008163 的真凶）。
 export async function get(url, { fresh = false } = {}) {
   if (!fresh && cache.has(url)) {
     refresh(url).catch(() => {})

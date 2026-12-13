@@ -51,10 +51,11 @@
               <div class="tags" v-if="tags.length">
                 <span v-for="t in tags" :key="t">{{ t }}</span>
               </div>
-              <!-- 净值落后才提示：页面默认只读本地缓存（不联网），要不要拉最新由用户点一下决定。
-                   2026-11-19 口径：页面打开不许偷偷联网，补数据要么走「更新数据」按钮、要么显式点这里 -->
+              <!-- 净值落后才提示：页面只读本地缓存，**不联网、也不替用户在后台拉**（2026-11-19 口径）。
+                   打开过就已进检索池，下一次「更新数据」（手动或交易日每小时自动）会补上；
+                   等不及就点「补到最新」只补这一只。 -->
               <p v-if="d.stale" class="warn">
-                净值只到 <b class="num">{{ (d.nav_last || '').replace(/-/g, '/') }}</b>，后面的还没拉。
+                净值只到 <b class="num">{{ (d.nav_last || '').replace(/-/g, '/') }}</b>，已加入检索池，下次更新数据时会补上。
                 <button type="button" class="fix" :disabled="busy" @click="pullFresh">
                   {{ busy ? '正在拉…' : '补到最新' }}
                 </button>
@@ -68,8 +69,9 @@
               <RangeBar :range="range" :period="period" :periods="periods"
                         @update:range="setRange" @update:period="p => period = p" />
               <p v-if="visCount < 2" class="sparse">当前区间按{{ period }}只有 {{ visCount }} 期数据，看走势请切到日线或月线</p>
-              <!-- panels[0] = 单位净值（主图）；后续 MACD 加一个面板、九转在净值面板挂标记 -->
-              <MultiLine :panels="fundPanels" :height="380" group="funds-single"
+              <!-- panels[0] = 单位净值 + MA20/MA60；第二层 = MACD(12,26,9) 两线一柱；
+                   九转还没挂（标记位已在 MultiLine 里支持 markPoint） -->
+              <MultiLine :panels="fundPanels" :height="470" group="funds-single"
                          :window="win" :reset-key="resetKey" />
               <div class="kpi4">
                 <div><span>{{ range }}涨跌</span><b class="num" :class="tone(stat.ret)">{{ pctS(stat.ret) }}</b></div>
@@ -198,7 +200,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showFailToast } from 'vant'
-import { get } from '../api'
+import { get, dataVer } from '../api'
 import { tone } from '../fmt'
 import SubBar from '../components/SubBar.vue'
 import RangeBar from '../components/RangeBar.vue'
@@ -219,23 +221,45 @@ const recent = ref(JSON.parse(localStorage.getItem('aw-recent-funds') || '[]'))
 const shortName = n => (n || '').replace(/[（(][^）)]*[）)]/g, '').trim() || n
 const pctS = v => v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(2) + '%'
 
+// **基金净值一律绕过内存缓存**（`fresh: true`）。
+// `get()` 是 stale-while-revalidate：命中缓存时先返回上次的结果、后台再刷 —— 但后台那次
+// 的返回值是被丢掉的，页面就永远停在打开那一刻。2026-12-13 排查 008163 / 000001
+// 「点了更新数据还是旧数」的真凶就是它：请求确实发了（服务端日志能看到），页面没变。
+const fundOf = c => get(`/api/market/fund/${c}`, { fresh: true })
+
 // 默认只读本地净值缓存：**打开页面不联网**（2026-11-19 口径）。落差的处理只有两种 ——
-// 回首页点「更新数据」（合并成一次批量），或者在这里点「补到最新」（只补这一只）。
-async function loadFund(c) {
-  d.value = null; err.value = ''
+// 「更新数据」（手动 / 交易日每小时自动；打开过的都在检索池里，会一起补），
+// 或者在这里点「补到最新」（只补这一只）。不许在这里起轮询 / 后台补拉。
+// silent：更新数据跑完后的重读 —— 不清空 d，页面不闪骨架屏，也不打乱「最近查看」顺序。
+async function loadFund(c, silent = false) {
+  if (!silent) d.value = null
+  err.value = ''
   try {
-    const x = await get(`/api/market/fund/${c}`)
+    const x = await fundOf(c)
     d.value = x
+    if (silent) return
     const rc = recent.value.filter(r => r.code !== c)
     recent.value = [{ code: c, name: x.name }, ...rc].slice(0, 12)
     localStorage.setItem('aw-recent-funds', JSON.stringify(recent.value))
   } catch (e) { err.value = e.message }
 }
+// 更新数据（手动按钮 / 每小时自动）跑完后 `dataVer` 会 +1：当前页必须跟着重读，
+// 否则页面上永远是打开那一刻的缓存 —— 2026-12-13 用户「点了更新数据还是不会拉」，
+// 其实数据早拉到了，只是这一页只有首页在 watch dataVer（Home.vue:161）。
+// 单只和「多只对比」都要重读：对比那几只只在选中时拉过一次，不跟着刷新同样是旧数。
+watch(dataVer, () => {
+  if (code.value) loadFund(code.value, true)
+  picked.value.forEach(async p => {
+    try {
+      navs.value = { ...navs.value, [p.code]: await fundOf(p.code) }
+    } catch { /* 拉不到就保留旧的：页面本来就会把这只标成「缺」 */ }
+  })
+})
 // 显式联网：用户自己点了才拉，拉完就地换数据，不闪空白骨架屏
 async function pullFresh() {
   busy.value = true
   try {
-    const x = await get(`/api/market/fund/${code.value}?fresh=1`)
+    const x = await get(`/api/market/fund/${code.value}?fresh=1`, { fresh: true })
     d.value = x; err.value = ''
   } catch (e) { err.value = e.message } finally { busy.value = false }
 }
@@ -282,15 +306,32 @@ const win = computed(() => {
   return [Math.max(0, i), a.dates.length - 1]
 })
 const visCount = computed(() => (win.value ? win.value[1] - win.value[0] + 1 : 0))
-// 一个图三层联动：单位净值（主面板）/ 区间涨跌 / 回撤，共用 x 轴、缩放、tooltip、状态行。
-// 面板数组就是技术指标的扩展位：MACD 加一个多序列 + 柱的面板，神奇九转在净值面板挂数字标记。
+// 一个图四层联动：单位净值（含 MA20/MA60）/ MACD(12,26,9) / 区间涨跌 / 回撤，
+// 共用 x 轴、缩放、tooltip、状态行。
+// 指标由后端按**日线**算完（allweather/indicators.py，单一实现），这里只跟着主序列做同一套
+// 月线/年线聚合 —— 先聚合再算会把「20 日均线」变成「20 月均线」。
 const one = (x, name) => (x?.dates?.length ? { [name]: { dates: x.dates, ret: x.values } } : {})
+const indSeries = (k, name, color, extra = {}) => {
+  const a = d.value?.ind?.[k]
+  if (!a?.length) return {}
+  const g = agg(d.value.dates, a, pchar.value)
+  return g.dates.length ? { [name]: { dates: g.dates, ret: g.values, color, ...extra } } : {}
+}
+const merge = (...os) => os.reduce((o, x) => ({ ...o, ...x }), {})
 const fundPanels = computed(() => [
-  { key: 'nav', label: '单位净值', unit: '', tipUnit: ' 元', decimals: 4, ratio: 0.54,
-    color: CHART.line, series: one(fullNav.value, '单位净值') },
-  { key: 'ret', label: '区间涨跌', unit: '%', ratio: 0.23, zeroLine: true,
+  { key: 'nav', label: '单位净值', unit: '', tipUnit: ' 元', decimals: 4, ratio: 0.42,
+    color: CHART.line,
+    series: merge(one(fullNav.value, '单位净值'),
+                  indSeries('ma20', 'MA20', SERIES_COLORS[3]),
+                  indSeries('ma60', 'MA60', SERIES_COLORS[4])) },
+  // MACD：DIF/DEA 两条线 + 柱（正红负绿，signColor），零轴虚线由面板 zeroLine 给
+  { key: 'macd', label: 'MACD 12,26,9', unit: '', decimals: 4, ratio: 0.22, zeroLine: true,
+    series: merge(indSeries('dif', 'DIF', SERIES_COLORS[5]),
+                  indSeries('dea', 'DEA', SERIES_COLORS[6]),
+                  indSeries('hist', 'MACD', CHART.axisMuted, { kind: 'bar', signColor: true })) },
+  { key: 'ret', label: '区间涨跌', unit: '%', ratio: 0.18, zeroLine: true,
     color: SERIES_COLORS[1], series: one(fullRet.value, '区间涨跌') },
-  { key: 'dd', label: '回撤', unit: '%', ratio: 0.23, zeroLine: true,
+  { key: 'dd', label: '回撤', unit: '%', ratio: 0.18, zeroLine: true,
     color: SERIES_COLORS[2], series: one(fullDd.value, '回撤') },
 ])
 const stat = computed(() => stats(seg.value.values, seg.value.dates))
@@ -375,7 +416,7 @@ watch(picked, async v => {
   // 只读本地缓存（不联网）。本地没有的先记下来，页面明确告诉用户「缺哪几只」，
   // 而不是悄悄少画一条线让人以为这只基金没有历史。
   for (const p of v) if (!navs.value[p.code]) {
-    try { const x = await get(`/api/market/fund/${p.code}`); navs.value = { ...navs.value, [p.code]: x } }
+    try { const x = await fundOf(p.code); navs.value = { ...navs.value, [p.code]: x } }
     catch { miss.push(p.code) }
   }
   missing.value = miss
@@ -385,7 +426,7 @@ async function fillMissing() {
   busyCmp.value = true
   const got = { ...navs.value }
   for (const c of missing.value) {
-    try { const x = await get(`/api/market/fund/${c}?fresh=1`); got[c] = x } catch { /* 这只确实拉不到 */ }
+    try { const x = await get(`/api/market/fund/${c}?fresh=1`, { fresh: true }); got[c] = x } catch { /* 这只确实拉不到 */ }
   }
   navs.value = got
   missing.value = missing.value.filter(c => !got[c])

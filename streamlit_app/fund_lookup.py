@@ -231,16 +231,34 @@ def expected_nav_date(now: pd.Timestamp | None = None) -> pd.Timestamp:
     return TC.prev_trading_day(today)
 
 
+# QDII / 海外基金的名称关键词：申购表的「基金类型」缺失或写得含糊时用它兜底。
+# 故意不含「黄金」—— 国内黄金 ETF 联接（000217）是境内净值，不该滞后一天。
+_QDII_HINTS = ("QDII", "海外", "标普", "纳斯达克", "纳指", "美国", "全球", "恒生",
+               "德国", "日本", "法国", "印度", "越南", "亚太", "大中华", "中概", "国际", "原油")
+
+
 def nav_lag(code: str) -> int:
-    """这只基金的净值比境内晚几个交易日公布：QDII 为 1，其余为 0。
+    """这只基金的净值比境内晚几个交易日公布：QDII / 海外 为 1，其余为 0。
 
     QDII 要等海外收盘、换汇后才能算净值，T 日的净值 T+1 晚上才出（501018 南方原油实测：
     11/25 夜里东财最新只有 11/24）。不扣这一天，「21 点后要有今天的」对它永远不成立 ——
     每个整点白打一次接口、状态天天「未齐」（2026-11-26 用户指出）。
-    类型取申购状态表的「基金类型」（形如 `QDII-商品` / `QDII-普通股票`）。
+
+    2026-12-13 修：原来只认 `type.startswith("QDII")`，而东财把大量 QDII **指数**基金标成
+    「指数型-海外股票」（513500 标普500ETF、161125 易方达标普500、159941 纳指ETF、
+    270042 广发纳指联接…），于是全被当成境内 —— 页面天天提示「净值只到前一个交易日」，
+    每小时白拉一次。现在按「类型含 QDII / 海外」判定。
+
+    名称只用来兜**类型为空**的那一档（164906 交银中证海外中国互联网 type=None）：
+    名称里带「标普 / 恒生」的国内基金太多了（华宝标普中国A股红利、华夏沪港通恒生ETF联接…），
+    只要类型有值就一律以类型为准，否则会把 200 多只境内基金错标成晚一天。
     """
-    t = (_purchase_map().get(str(code)) or {}).get("type", "")
-    return 1 if t.upper().startswith("QDII") else 0
+    info = _purchase_map().get(str(code)) or {}
+    t = str(info.get("type") or "").strip().upper()
+    if t:
+        return 1 if ("QDII" in t or "海外" in t) else 0
+    name = str(info.get("name") or name_map().get(str(code), "") or "").upper()
+    return 1 if any(k in name for k in _QDII_HINTS) else 0
 
 
 def nav_target(code: str, now: pd.Timestamp | None = None) -> pd.Timestamp:

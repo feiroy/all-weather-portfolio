@@ -42,6 +42,8 @@ const props = defineProps({
   secondLabel: { type: String, default: '' },   // 下方面板左上角的说明（如「回撤」）
   // 通用多面板（基金详情页）：一个图里叠 N 个 grid，共用时间轴 / 缩放 / tooltip / 状态行。
   // 每项 { key, label, unit, tipUnit?, decimals?, ratio, color?, zeroLine?, series:{名字:{dates,ret}} }
+  // 序列额外字段：kind:'bar' 画柱、signColor:true 柱按正负上红下绿（MACD 柱）、
+  // color 覆盖面板色、markPoint/markLine 透传（九转数字标记、信号线）。
   // 后续 MACD / 神奇九转就是往这个数组里加一项：MACD 用多序列 + bar，九转在净值面板挂 markPoint。
   // 传了 panels 就忽略 series / second（panels[0] 即主面板）；不传则完全走原来的单/双面板逻辑。
   panels: { type: Array, default: null },
@@ -240,7 +242,10 @@ function panelsOption() {
           lineStyle: { width: pi === 0 && k === 0 ? CHART.lineWidth : 1.6, color: col,
             type: props.dashed.includes(n) ? 'dashed' : 'solid', cap: 'round', join: 'round' },
         }),
-        itemStyle: { color: col },
+        itemStyle: { color: isBar && s.signColor
+          // 柱按正负着色（MACD 柱：正红负绿，中国习惯）——折线不用，保持序列主色
+          ? (v => ((v.value ?? 0) >= 0 ? CHART.up : CHART.down))
+          : col },
         // 零轴虚线：区间涨跌 / 回撤这类以 0 为分界的面板才画，净值面板不画。
         // 面板自带 markPoint / markLine 时优先用自带的 —— 神奇九转的 1~9 数字标记就挂在这里。
         markLine: s.markLine || (p.zeroLine && k === 0 ? { silent: true, symbol: 'none', label: { show: false },

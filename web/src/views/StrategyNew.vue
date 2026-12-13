@@ -280,7 +280,8 @@ async function choose(o) {
   const item = { ...o }
   if (item.needFetch) {
     try {
-      const x = await get(`/api/market/fund/${item.code}`)
+      // 基金净值必须绕过内存缓存：缓存住会把旧的净值序列带进新策略（同 Funds.vue 的坑）
+      const x = await get(`/api/market/fund/${item.code}`, { fresh: true })
       item.name = x.name || item.name
       item.from = x.dates?.[0] || ''
       item.src = '基金净值'

@@ -11,6 +11,9 @@
         <h4>这几项没拉到</h4>
         <p class="sub">其他数据已更新；失败的沿用上次的数据，过一会儿再点一次更新通常就好</p>
         <div v-for="(e, i) in errors" :key="i" class="eline">{{ e }}</div>
+        <!-- 检索池（基金检索里查过的那些）：每趟更新都会拉，但缺了不判失败（清盘基金不该天天红），
+             所以单独一行说清楚，不然用户不知道「查过的那只更没更」 -->
+        <p v-if="watch" class="sub eline">{{ watch }}</p>
         <p class="sub hint">{{ hint }}<br />{{ autoTxt }}</p>
       </div>
     </van-popup>
@@ -25,7 +28,7 @@ defineProps({ compact: Boolean, label: Boolean })
 const asof = ref(''), running = ref(false), errors = ref([]), show = ref(false)
 // 净值公布时间由后端算（`expected_nav_date`：交易日 21:00 后算当天），前端只显示，
 // 不再本地写一份「几点算今天」的规则 —— 两份规则迟早对不上。
-const navExpected = ref(''), navHint = ref(''), auto = ref({})
+const navExpected = ref(''), navHint = ref(''), auto = ref({}), watch = ref('')
 const hint = computed(() => navHint.value || '交易日 21:00 后陆续公布当日净值，QDII 晚一天')
 // 自动更新（后端守护线程，整点跑）：这里只把状态说清楚，不做任何判断
 const autoTxt = computed(() => {
@@ -41,7 +44,7 @@ const autoTxt = computed(() => {
 const title = computed(() => {
   if (running.value) return '正在拉取最新行情和净值'
   const base = navExpected.value ? `更新数据 · 应已公布净值到 ${navExpected.value}` : '更新数据'
-  return `${base}\n${autoTxt.value}`
+  return `${base}\n${autoTxt.value}${watch.value ? '\n' + watch.value : ''}`
 })
 let timer = null
 // 前端兜底：后端看门狗是 15 分钟，这里 12 分钟先停手 —— 页面开着的时候不能无限转圈。
@@ -57,6 +60,7 @@ async function poll() {
   if (s.nav_expected) navExpected.value = s.nav_expected
   if (s.nav_hint) navHint.value = s.nav_hint
   if (s.auto) auto.value = s.auto
+  if (s.watch != null) watch.value = s.watch
   if (s.running) {
     if (!pollStart) pollStart = Date.now()
     if (Date.now() - pollStart > MAX_WAIT) {
