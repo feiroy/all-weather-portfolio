@@ -50,6 +50,8 @@ data/fund_nav/purchase_all.csv
 data/holdings.json
 # 账户数据的手工备份（含个人交易记录，不进仓库）
 data/accounts/*.bak-*
+# 删除账户的回收站（含个人交易记录，不进仓库）
+data/accounts/.trash/
 .DS_Store
 
 # H5 前端
