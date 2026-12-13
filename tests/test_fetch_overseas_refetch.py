@@ -74,6 +74,7 @@ def test_auto_run_survives_hung_update(monkeypatch, tmp_path):
     """_do_update 卡死时，定时线程要能放弃这一趟、标记失败并返回。"""
     import api.server as S
     monkeypatch.setattr(S, "AUTO_LOG", tmp_path / "auto_update.json")
+    monkeypatch.setattr(S, "AUTO_HIST", tmp_path / "auto_update.log")   # 别往真实 data/auto_update.log 追加
     monkeypatch.setattr(S, "UPD_TIMEOUT", 1)
     monkeypatch.setattr(S, "_nav_gap", lambda now=None: [])
     ev = threading.Event()

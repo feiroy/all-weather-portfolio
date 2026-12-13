@@ -26,9 +26,14 @@ def _server():
 
 @pytest.fixture
 def fresh_log(tmp_path, monkeypatch):
-    """把状态文件指到临时目录，别污染真实 data/auto_update.json。"""
+    """把状态文件和历史日志都指到临时目录，别污染真实 data/auto_update.json / auto_update.log。
+
+    原来只隔离了 AUTO_LOG，AUTO_HIST 漏了：每跑一次测试就往真实 data/auto_update.log
+    追加几条 2026-11-26 的假记录（2026-12-13 全量测试前后比对 data/ mtime 查出）。
+    """
     S = _server()
     monkeypatch.setattr(S, "AUTO_LOG", tmp_path / "auto_update.json")
+    monkeypatch.setattr(S, "AUTO_HIST", tmp_path / "auto_update.log")
     monkeypatch.setattr(S, "AUTO_HOURS", "0-23")
     monkeypatch.setattr(S, "_nav_gap", lambda now=None: [])     # 默认「净值已齐」
     # 交易日历钉死：只有周末 + 2026-10-01~10-07 国庆休市（不依赖本机 data/trade_cal.csv）
