@@ -72,3 +72,19 @@ def test_version_is_cached_for_a_second(sandbox):
     os.utime(base / "hs300.csv", (future, future))
     assert DV.data_ver() == v1, "缓存期内不该重新扫描"
     assert DV.data_ver(fresh=True) > v1, "fresh=True 要立刻反映最新"
+
+def test_skip_strategy_library_only_affects_that_caller(sandbox):
+    """回测页缓存不看策略库（键里已带整条策略参数）；默认版本号必须照旧把策略库算进去 ——
+    实盘权重缓存靠它发现「策略被 git pull 改了」。行情变了，两种版本号都要变。"""
+    import os
+    base, _ = sandbox
+    full0, bt0 = DV.data_ver(fresh=True), DV.data_ver(fresh=True, skip=("策略库",))
+
+    t = time.time() + 60
+    os.utime(base / "strategies.json", (t, t))
+    assert DV.data_ver(fresh=True) > full0, "默认版本号必须感知策略库变化（实盘权重缓存靠它）"
+    assert DV.data_ver(fresh=True, skip=("策略库",)) == bt0, "回测版本号不该因为保存了一条策略就变"
+
+    t2 = t + 60
+    os.utime(base / "hs300.csv", (t2, t2))
+    assert DV.data_ver(fresh=True, skip=("策略库",)) > bt0, "行情变了，回测缓存必须作废"

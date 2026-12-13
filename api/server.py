@@ -94,6 +94,51 @@ def _data_ver(fresh: bool = False) -> float:
     return data_ver(fresh=fresh)
 
 
+# ------------------------------------------------------------------ 回测结果缓存
+# 回测页每次打开 / 保存策略后回来 / 切起点，都把「我的策略」每一条整段重算（2026-12-13 实测
+# 6 条策略整页 5.8 秒）。回测是纯函数：输入只有请求参数 + 磁盘数据，所以按
+# (请求参数, 数据版本) 缓存 —— 改了哪条策略只有那条的参数变了，其余直接命中；
+# 行情 / 净值 / 估值任何文件更新，版本号变，整表作废重算。
+#
+# 版本号**不含策略库**（_bt_ver）：两个回测接口都不读 strategies.json —— 自定义策略的参数
+# 由页面放在请求体里（已在键里），内置策略的配置来自 config。若算进去，保存任意一条策略
+# 就会把另外几条也作废（用户：「哪个策略改了，就重新计算那个」）。
+# 实盘权重 / 账户视图的缓存（_SW / _P / _WF / _W）仍用含策略库的 _data_ver()，不受这里影响。
+#
+# _BT_LOCK 是单独的一把普通锁，**不是 _LOCK**：它只包回测计算，计算里不会再回头拿它，
+# 不存在重入；而且一律在 run_in_threadpool 的工作线程里等，不会堵事件循环（_LOCK 那次事故的根因）。
+# 串行算而不是多线程并行：GIL 下 pandas 循环并行收益很小，fund_lookup 首次初始化还会写名称缓存文件，
+# 串行最稳；同一参数两个请求同时到，第二个进锁后直接命中，不会重复算。
+_BT_CACHE: dict = {"ver": None, "d": {}}
+_BT_LOCK = threading.Lock()
+_BT_MAX = 64            # 最多留 64 份（6 条策略 × 若干起点绰绰有余），超了丢最早的
+
+
+def _bt_ver() -> float:
+    """回测缓存用的数据版本：行情 / 场内净值 / 场外净值 / 估值，不含策略库。"""
+    return data_ver(skip=("策略库",))
+
+
+def _bt_cached(key, fn):
+    """按 (key, 数据版本) 缓存 fn() 的结果；fn 抛异常不缓存。只能在工作线程里调。"""
+    ver = _bt_ver()
+    with _BT_LOCK:
+        if _BT_CACHE["ver"] != ver:
+            # 数据换代：先清行情 CSV 的 lru_cache，否则重算拿到的还是旧面板（见 data.clear_caches 注释）
+            from allweather.data import clear_caches
+            clear_caches()
+            _BT_CACHE["d"].clear()
+            _BT_CACHE["ver"] = ver
+        d = _BT_CACHE["d"]
+        if key in d:
+            return d[key]
+        val = fn()
+        d[key] = val
+        while len(d) > _BT_MAX:
+            d.pop(next(iter(d)))
+        return val
+
+
 def _live() -> dict:
     """三个内置策略的目标权重（含趋势过滤）与原始权重 + 行情面板 —— 按数据版本缓存。
 
@@ -1172,19 +1217,37 @@ def _strategy_spec(name: str) -> dict:
 
 
 async def backtest(request: Request):
-    from allweather.data import load_panel, panel_returns
-    from allweather.pipeline import run_strategy_backtest, strategy_window
-    from allweather.stats import perf_metrics
+    """内置三策略回测。计算在工作线程里跑（不堵事件循环），结果按 (起点, 调仓节奏, 数据版本) 缓存。
+
+    「我的操作日」不缓存：它用账户的交易日做调仓日，而账户文件不在 data_ver() 里，
+    记一笔账之后必须重算，不能拿旧结果。
+    """
     start = request.query_params.get("start") or "2015-01-01"
     cad = request.query_params.get("cadence") or "monthly"
     aid = request.query_params.get("acct")
+    try:
+        if cad == "mine":
+            body = await run_in_threadpool(_backtest_payload, start, cad, aid)
+        else:
+            body = await run_in_threadpool(_bt_cached, ("builtin", start, cad),
+                                           lambda: _backtest_payload(start, cad, aid))
+    except ValueError as e:
+        return J({"error": str(e)}, 400)
+    return J(body)
+
+
+def _backtest_payload(start: str, cad: str, aid: str | None) -> dict:
+    """内置三策略回测的计算主体（纯同步，调用方负责放进工作线程）。出错抛 ValueError。"""
+    from allweather.data import load_panel, panel_returns
+    from allweather.pipeline import run_strategy_backtest, strategy_window
+    from allweather.stats import perf_metrics
     names = ["V3-B 保守增强", "V3-B 风险平价", "V3c 多元"]
     out, base = {}, {}
     if cad == "mine":
         a = AC.load(aid) if aid else None
         dates = sorted({pd.Timestamp(t["date"]) for t in (a or {}).get("trades", []) if t.get("side") in ("买入", "卖出")})
         if not a or not dates:
-            return J({"error": "这个账户还没有买卖记录，没有「操作日」可以回测"}, 400)
+            raise ValueError("这个账户还没有买卖记录，没有「操作日」可以回测")
         c0 = pd.Timestamp(a.get("created") or dates[0])
         rets = panel_returns(load_panel(end=pd.Timestamp.today().strftime("%Y-%m-%d")))
         ix = rets.index
@@ -1260,9 +1323,9 @@ async def backtest(request: Request):
     gaps = [{"name": r["name"], "cagr": r["cagr"], "mdd": r["mdd"], "vs": r.get("vs"), "vs_mdd": r.get("vs_mdd")}
             for r in rows if r.get("vs") is not None]
     specs = {n: _strategy_spec(n) for n in names}
-    return J({"rows": rows, "curves": curves, "cadence": cad, "start": start,
-              "min_start": f"{min_start:%Y-%m-%d}",
-              "periods": periods, "gaps": gaps, "specs": specs})
+    return {"rows": rows, "curves": curves, "cadence": cad, "start": start,
+            "min_start": f"{min_start:%Y-%m-%d}",
+            "periods": periods, "gaps": gaps, "specs": specs}
 
 
 async def valuation(request: Request):
@@ -1951,25 +2014,34 @@ async def custom_backtest(request: Request):
     from allweather.custom_backtest import custom_compare
     try:
         b = await request.json()
-        return J(custom_compare(weights=b.get("weights") or {},
-                                start=b.get("start") or "2015-01-01",
-                                freq=b.get("freq") or "M",
-                                name=b.get("name") or "我的组合",
-                                funds=b.get("funds"),
-                                # 策略工厂参数：加权方式 / 窗口 / 上限 / 现金 / 三组趋势过滤窗口
-                                method=b.get("method") or "fixed",
-                                window=int(b.get("window") or 20),
-                                max_w=float(b.get("max_w") if b.get("max_w") is not None else 0.25),
-                                min_w=float(b.get("min_w") if b.get("min_w") is not None else 0.02),
-                                cash_ratio=float(b.get("cash_ratio") or 0.0),
-                                trend_commodity=int(b.get("trend_commodity") if b.get("trend_commodity") is not None else 75),
-                                trend_gold=int(b.get("trend_gold") or 0),
-                                trend_equity=int(b.get("trend_equity") or 0),
-                                trend_map=b.get("trend_map"),
-                                target_vol=b.get("target_vol"),
-                                rp_buckets=b.get("rp_buckets"),
-                                safe_asset=b.get("safe_asset") or "credit",   # 趋势避风港，默认城投债
-                                engine_kwargs=b.get("engine_kwargs")))
+
+        def _run():
+            return custom_compare(weights=b.get("weights") or {},
+                                  start=b.get("start") or "2015-01-01",
+                                  freq=b.get("freq") or "M",
+                                  name=b.get("name") or "我的组合",
+                                  funds=b.get("funds"),
+                                  # 策略工厂参数：加权方式 / 窗口 / 上限 / 现金 / 三组趋势过滤窗口
+                                  method=b.get("method") or "fixed",
+                                  window=int(b.get("window") or 20),
+                                  max_w=float(b.get("max_w") if b.get("max_w") is not None else 0.25),
+                                  min_w=float(b.get("min_w") if b.get("min_w") is not None else 0.02),
+                                  cash_ratio=float(b.get("cash_ratio") or 0.0),
+                                  trend_commodity=int(b.get("trend_commodity") if b.get("trend_commodity") is not None else 75),
+                                  trend_gold=int(b.get("trend_gold") or 0),
+                                  trend_equity=int(b.get("trend_equity") or 0),
+                                  trend_map=b.get("trend_map"),
+                                  target_vol=b.get("target_vol"),
+                                  rp_buckets=b.get("rp_buckets"),
+                                  safe_asset=b.get("safe_asset") or "credit",   # 趋势避风港，默认城投债
+                                  engine_kwargs=b.get("engine_kwargs"),
+                                  # 回测页「我的策略」传 builtins:false：内置三策略另有 /api/market/backtest，
+                                  # 不必每条策略再重跑一遍；不传保持旧行为（带上内置三条）
+                                  include_builtins=b.get("builtins") is not False)
+
+        # 缓存键 = 整个请求体（规范化 JSON）：策略参数一变键就变；数据一变 _bt_cached 整表作废
+        key = ("custom", json.dumps(b, sort_keys=True, ensure_ascii=False, default=str))
+        return J(await run_in_threadpool(_bt_cached, key, _run))
     except ValueError as e:
         return J({"error": str(e)}, 400)
     except Exception as e:  # noqa: BLE001 — 数据异常要显式报给前端，服务端同时留痕

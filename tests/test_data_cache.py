@@ -77,7 +77,7 @@ def test_do_update_clears_caches(monkeypatch):
     """更新收尾清缓存：绕过 `_live()`、直接 `load_panel` 的接口（回测等）也靠这条。"""
     import api.server as S
     from allweather import data as D
-    from allweather import fees, fetch, holders, macro, quote
+    from allweather import fees, fetch, holders, macro, quote, tradecal
     from allweather import valuation as V
 
     calls: list[int] = []
@@ -93,6 +93,10 @@ def test_do_update_clears_caches(monkeypatch):
     monkeypatch.setattr(holders, "update_market", lambda **k: (True, []))
     monkeypatch.setattr(holders, "update_funds", lambda codes: (True, []))
     monkeypatch.setattr(macro, "update", lambda **k: (True, []))
+    # 交易日历也是联网写盘的一步：漏了它，本地日历覆盖不到「今天 + 30 天」时（如 12 月里只到 12-31）
+    # 每跑一次测试就真去新浪拉一次、重写 data/trade_cal.csv —— 内容不变但 mtime 变，
+    # 跑着的服务所有按数据版本的缓存全部作废（2026-12-13 实测）。这条测试只验「收尾清缓存」，不验拉数据。
+    monkeypatch.setattr(tradecal, "refresh", lambda force=False: [])
 
     S._UPD.update(errors=[], running=True)
     S._do_update()

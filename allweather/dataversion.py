@@ -44,21 +44,28 @@ def data_files() -> dict[str, list[Path]]:
 
 
 _VER_TTL = 1.0
-_CACHE: dict[str, float] = {"at": 0.0, "ver": 0.0}
+_CACHE: dict = {}          # 排除的分组 → {"at": 扫描时刻, "ver": 版本号}
 
 
-def data_ver(fresh: bool = False) -> float:
+def data_ver(fresh: bool = False, skip: tuple[str, ...] = ()) -> float:
     """版本号 = 全部数据文件里最新的 mtime。
 
     每个请求都要问一次，扫描 230 个文件约 2.5ms，所以缓存 1 秒。
     1 秒延迟没有影响（前端「更新数据」本来就每 1.5 秒轮询一次）；要立刻拿最新就传 `fresh=True`。
+
+    skip：不参与本次版本号的分组名（见 GROUPS）。**默认全算，实盘权重 / 账户视图的缓存必须用默认值**：
+    策略被 git pull 改了、没经过网页保存，只能靠「策略库」的 mtime 让权重缓存失效。
+    回测页缓存传 `skip=("策略库",)`：它的键里已经带着整条策略参数，改哪条只重算哪条，
+    不需要因为保存了一条策略就把另外几条也作废（2026-12-13 用户：「哪个策略改了就重新计算那个」）。
     """
+    key = tuple(sorted(skip))
     now = time.time()
-    if not fresh and now - _CACHE["at"] < _VER_TTL:
-        return _CACHE["ver"]
-    fs = [f for group in data_files().values() for f in group]
+    c = _CACHE.get(key)
+    if not fresh and c and now - c["at"] < _VER_TTL:
+        return c["ver"]
+    fs = [f for g, group in data_files().items() if g not in key for f in group]
     ver = max((f.stat().st_mtime for f in fs), default=0.0)
-    _CACHE.update(at=now, ver=ver)
+    _CACHE[key] = {"at": now, "ver": ver}
     return ver
 
 

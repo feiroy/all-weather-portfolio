@@ -382,11 +382,17 @@ def custom_compare(weights: dict | None = None, start: str = "2015-01-01",
                    trend_map: dict | None = None, target_vol: float | None = None,
                    vol_window: int = 60, rp_buckets: dict | None = None,
                    safe_asset: str = "credit",
-                   engine_kwargs: dict | None = None) -> dict:
+                   engine_kwargs: dict | None = None,
+                   include_builtins: bool = True) -> dict:
     """内置三策略（每月末调仓）+ 自定义基金组合的对比，结构与 /api/market/backtest 一致。
 
     funds: [{key: 资产key或6位代码, weight: 百分比, name?, code?}, ...]；
     不传 funds 时兼容旧的 {资产key: 百分比} 写法。权重按合计归一。
+
+    include_builtins=False：只算自定义这一条，不再顺带重跑内置三策略。
+    回测页的内置三策略由 /api/market/backtest 单独返回，「我的策略」每条请求只取自己那一行 / 那条曲线；
+    原来每条都把内置三策略全历史重跑一遍（实测占单次 66%，6 条策略 = 18 次纯重复计算，整页 5.8 秒）。
+    自定义那一条的结果与 include_builtins=True 时逐位一致（只是少了内置三条）。
     """
     from allweather.data import load_panel, panel_returns
     from allweather.pipeline import run_strategy_backtest
@@ -467,12 +473,13 @@ def custom_compare(weights: dict | None = None, start: str = "2015-01-01",
     w = pd.Series({k: wmap[k] for k in keys})
     w = w / w.sum() if w.sum() > 0 else w
     out, n_reb = {}, {}
-    full = panel_returns(panel)                    # 内置三策略同样用全历史预热
-    for n in ("V3-B 保守增强", "V3-B 风险平价", "V3c 多元"):
-        r = run_strategy_backtest(full, n, "monthly", track_weights=True)
-        nv0 = r.nv.loc[eff:]
-        out[n] = nv0 / float(nv0.iloc[0])
-        n_reb[n] = int((r.weight_df.index >= eff).sum()) if r.weight_df is not None else int(r.n_rebal)
+    if include_builtins:
+        full = panel_returns(panel)                # 内置三策略同样用全历史预热
+        for n in ("V3-B 保守增强", "V3-B 风险平价", "V3c 多元"):
+            r = run_strategy_backtest(full, n, "monthly", track_weights=True)
+            nv0 = r.nv.loc[eff:]
+            out[n] = nv0 / float(nv0.iloc[0])
+            n_reb[n] = int((r.weight_df.index >= eff).sum()) if r.weight_df is not None else int(r.n_rebal)
     if method == "fixed" and w.sum() <= 0:
         raise ValueError("固定权重模式至少要给一只基金一个大于 0 的权重")
     fund_rets, panel_rets = fund_full.loc[eff:], panel_full.loc[eff:]

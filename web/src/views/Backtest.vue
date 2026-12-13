@@ -258,7 +258,10 @@ async function refreshCustoms() {
           target_vol: s.target_vol ?? null,
           trend_map: s.trend_map || null,     // 逐资产窗口：{资产key: SMA 天数}
           rp_buckets: s.rp_buckets || null,   // 仅风险平价复刻时带分桶结构
-          safe_asset: s.safe_asset || 'credit' // 趋势过滤的避风港（默认城投债）
+          safe_asset: s.safe_asset || 'credit', // 趋势过滤的避风港（默认城投债）
+          // 内置三策略已由 /api/market/backtest 返回，这里只要自己这一条；
+          // 不传的话后端每条策略都会把内置三策略全历史重跑一遍（6 条 = 18 次重复计算）
+          builtins: false
         })
         return { id: s.id, name: s.name, r }
       } catch (e) { return { id: s.id, name: s.name, err: e.message } }
