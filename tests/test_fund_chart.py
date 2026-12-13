@@ -495,12 +495,23 @@ class StageSummaryTests(unittest.TestCase):
         self.assertEqual(parsed.matching(cls="stage-metric")[0]["data-stage"], cells[0]["label"])
 
 
+def _entry_acct() -> str:
+    """Streamlit 入口页要用 ?acct= 才不停在入口；取仓库里实际存在的账户，不写死 main。"""
+    from allweather import accounts as AC
+
+    ls = AC.list_accounts()
+    if not ls:
+        import pytest
+        pytest.skip("仓库里没有任何账户数据")
+    return ls[0]["id"]
+
+
 def app_regression():
     from streamlit.testing.v1 import AppTest
     with unchanged_data(), block_mutations():
         at = AppTest.from_file(str(APP), default_timeout=120)
         at.session_state["auto_fetch_done"] = True
-        at.query_params["acct"] = "main"          # 不带 ?acct= 会停在入口页
+        at.query_params["acct"] = _entry_acct()   # 不带 ?acct= 会停在入口页
         at.run()
 
         sources = {"hs300": "hs300", "gold": "gold", "ene": "ene", "bond_30y": "bond_30y_etf"}

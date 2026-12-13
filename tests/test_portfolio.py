@@ -1,4 +1,7 @@
-"""allweather/portfolio.py：H5 和 Streamlit 共用的计算层。用主账户跑一遍，核对账目自洽（不依赖具体某天的数字）。"""
+"""allweather/portfolio.py：H5 和 Streamlit 共用的计算层。
+
+用仓库里现有的**任意一个**真实账户跑一遍，核对账目自洽（不依赖具体某天的数字）。
+账户 id 不写死：main 可以被用户删掉，以后还会新增，测试跟着实际数据走。"""
 import pandas as pd
 import pytest
 
@@ -6,14 +9,24 @@ from allweather import accounts as AC
 from allweather.portfolio import Portfolio
 
 
+def _first_account():
+    """仓库里第一个能读出来的账户（顺序按 index.json）。"""
+    for meta in AC.list_accounts():
+        a = AC.load(meta["id"])
+        if a:
+            return a
+    return None
+
+
 @pytest.fixture(scope="module")
 def P():
-    a = AC.load("main")
+    a = _first_account()
     if not a:
-        pytest.skip("没有主账户")
-    from allweather.data import load_panel
-    from allweather.pipeline import live_target_weights
-    w, _ = live_target_weights(a.get("strategy") or "B-Con", load_panel(end=pd.Timestamp.today().strftime("%Y-%m-%d")))
+        pytest.skip("仓库里没有任何账户数据")
+    # 走服务里的 strategy_weights：内置三策略和自定义策略（custom:xxx）都能算。
+    # 原来直接调 live_target_weights，只认内置策略，跟随自定义策略的账户会 KeyError。
+    import api.server as S
+    w = S.strategy_weights(a.get("strategy"), a)[0]
     return Portfolio(a, w)
 
 

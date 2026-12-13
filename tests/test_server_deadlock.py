@@ -20,6 +20,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import api.server as S  # noqa: E402
 
 
+def _real_aids() -> list:
+    """仓库里当前存在的账户 id（不写死 main：用户可能删掉，以后还会新增）。"""
+    return [x["id"] for x in S.AC.list_accounts()]
+
+
 class LockSafety(unittest.TestCase):
     def test_lock_is_reentrant(self):
         """同一线程连拿两次不能阻塞 —— 用普通 Lock 会永久挂住。"""
@@ -37,15 +42,19 @@ class LockSafety(unittest.TestCase):
                         "必须是 RLock，且不要在持锁时调用 _live()/strategy_weights()")
 
     def test_portfolio_does_not_deadlock(self):
-        """走一遍真实路径：_portfolio() 会经 strategy_weights() 调到 _live()。"""
-        if not S.AC.path_of("main").exists():
-            self.skipTest("没有 main 账户，跳过（这条测试依赖仓库里的 data/accounts/main.json）")
+        """走一遍真实路径：_portfolio() 会经 strategy_weights() 调到 _live()。
+
+        账户 id 不写死：仓库里有哪个就用哪个（main 可以被用户删掉，以后还会新增）。
+        """
+        aid = next(iter(_real_aids()), None)
+        if not aid:
+            self.skipTest("仓库里没有任何账户数据")
 
         box = {}
 
         def worker():
             try:
-                P, a = S._portfolio("main")
+                P, a = S._portfolio(aid)
                 box["ok"] = (len(P.plan["orders"]), a.get("strategy"))
             except BaseException as e:            # noqa: BLE001
                 box["err"] = f"{type(e).__name__}: {e}"
@@ -54,13 +63,13 @@ class LockSafety(unittest.TestCase):
         t.start()
         t.join(30)
         self.assertFalse(t.is_alive(),
-                         "_portfolio('main') 30 秒没返回 —— 又是持锁重入把事件循环堵死了")
+                         f"_portfolio('{aid}') 30 秒没返回 —— 又是持锁重入把事件循环堵死了")
         self.assertIn("ok", box, f"_portfolio 抛异常：{box.get('err')}")
 
     def test_live_cached_second_call_is_fast(self):
         """_live() 只该算一遍：第二次必须走缓存，否则每次切页都要重跑三策略全历史。"""
-        if not S.AC.path_of("main").exists():
-            self.skipTest("没有 main 账户")
+        if not _real_aids():
+            self.skipTest("仓库里没有任何账户数据")
         t0 = time.time()
         S._live()
         first = time.time() - t0

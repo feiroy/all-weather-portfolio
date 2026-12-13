@@ -19,7 +19,8 @@ import pytest
 from allweather import accounts as AC
 from allweather import holdings as HG
 
-AID = "sim-c01062"
+# 不写死账户 id：取仓库里第一个实际存在的账户（main 可被删，以后还会新增）；没有账户时为空串，下面 AC.load("") 得 None 自然 skip
+AID = next((a["id"] for a in AC.list_accounts()), "")
 ETF = "511130"          # 30 年国债 ETF，场内
 OTC = "007467"          # 场外，没有市价序列
 
@@ -211,33 +212,34 @@ def test_real_custom_holding_chart_draws_sma_for_every_selected_fund():
         assert "较均线" in charts[code], code
 
 
-def test_real_builtin_holding_chart_draws_sma_for_every_selected_fund():
-    """实盘账户当前 15 只去重选基基金全部有均线，包括旧 wti 位置的南方原油。"""
+def test_real_account_holding_chart_draws_sma_for_every_selected_fund(any_account):
+    """任何真实账户：每只「持仓份额 > 0」的选基基金都要有均线标签，且详情图能画出来。
+
+    原来写死 main 的 15 只和它们的均线天数（2026-11 那次实盘）。main 是可以被删掉的，
+    以后还会新增账户，所以改成数据驱动：条数和窗口都从账户自己推出来，不再断言具体数字。
+    """
     from api import server as S
     from allweather.pipeline import holding_indicator
 
-    if not AC.load("main"):
-        pytest.skip("没有 main 账户")
-    P = S._portfolio("main")[0]
-    account = AC.load("main")
+    aid, account = any_account
     expected = {
         str(f["code"]): holding_indicator(account, str(f["code"]))["label"]
         for rec in (account.get("holdings") or {}).values() if rec.get("on")
         for f in rec.get("funds") or [] if float(f.get("share") or 0) > 0
     }
-    assert len(expected) == 15
-    assert expected["159980"] == "SMA75"
-    assert expected["501018"] == "SMA75"
-    assert expected["000961"] == "SMA30"
-    assert expected["511130"] == "SMA30"
+    if not expected:
+        pytest.skip(f"账户 {aid} 没有已开启且份额 > 0 的选基基金")
+    assert all(v and v.startswith("SMA") for v in expected.values()), expected
+
+    P = S._portfolio(aid)[0]
 
     class _Req:
         def __init__(self, code):
-            self.path_params = {"aid": "main", "code": code}
+            self.path_params = {"aid": aid, "code": code}
             self.query_params = {"view": "trade"}
 
     orig = S._portfolio
-    S._portfolio = lambda aid: (P, account)
+    S._portfolio = lambda _aid: (P, account)
     try:
         charts = {code: asyncio.run(S.holding_chart(_Req(code))).body.decode()
                   for code in expected}

@@ -27,7 +27,8 @@ import allweather.quote as Q
 from allweather import accounts as AC
 from allweather.portfolio import Portfolio
 
-AID = "sim-c01062"
+# 不写死账户 id：取仓库里第一个实际存在的账户（main 可被删，以后还会新增）；没有账户时为空串，下面 AC.load("") 得 None 自然 skip
+AID = next((a["id"] for a in AC.list_accounts()), "")
 LIVE = "511130"          # 场内 ETF：有二级市场报价
 OTC = "161119"           # 场外（LOF，但用户是场外申购，按净值赎回）
 

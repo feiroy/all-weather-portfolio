@@ -85,7 +85,8 @@ def test_live_accounts_use_the_new_items():
 
     allowed = {"最大偏离", "最大回撤", "单只最大浮亏"}
     seen = 0
-    for aid in ("sim-c01062", "main"):
+    for meta in AC.list_accounts():          # 不写死 id：账户随用户增删
+        aid = meta["id"]
         if not AC.load(aid):
             continue
         import api.server as S

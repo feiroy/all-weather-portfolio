@@ -14,7 +14,8 @@ import pytest
 
 from allweather import accounts as AC
 
-AID = "sim-c01062"
+# 不写死账户 id：取仓库里第一个实际存在的账户（main 可被删，以后还会新增）；没有账户时为空串，下面 AC.load("") 得 None 自然 skip
+AID = next((a["id"] for a in AC.list_accounts()), "")
 
 
 def _portfolio():

@@ -106,3 +106,40 @@ def pytest_configure(config):
         import os
         import tempfile
         config.option.basetemp = os.path.join(tempfile.gettempdir(), f"awpytest-{os.getpid()}")
+
+# ---------------------------------------------------------------- 真实账户 fixture
+# 仓库里有哪些真实账户是随用户决定的（main 可以被删掉，以后还会新增），
+# 测试一律不要硬编码账户 id：用这些 fixture 取「当前存在的账户」，没有就 skip。
+# 需要「某类账户」时按字段筛（kind/strategy），不要按 id 猜。
+
+
+def _account_ids() -> list:
+    """仓库里当前存在的全部账户 id（按 index 顺序）。
+
+    注意：tests/ 不在 import 路径上，别的测试文件不能 `from conftest import` 它；
+    模块级要用账户 id 的，就地写 `[a["id"] for a in AC.list_accounts()]`。
+    """
+    from allweather import accounts as AC
+
+    return [a["id"] for a in AC.list_accounts()]
+
+
+@pytest.fixture(scope="session")
+def account_ids():
+    """全部真实账户 id；一个都没有时跳过依赖它的用例。"""
+    ids = _account_ids()
+    if not ids:
+        pytest.skip("仓库里没有任何账户数据（data/accounts/*.json）")
+    return ids
+
+
+@pytest.fixture(scope="session")
+def any_account(account_ids):
+    """任取一个真实账户，返回 (id, 账户 dict)。"""
+    from allweather import accounts as AC
+
+    for aid in account_ids:
+        a = AC.load(aid)
+        if a:
+            return aid, a
+    pytest.skip("账户文件都读不出来")

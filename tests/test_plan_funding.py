@@ -17,7 +17,8 @@ import pytest
 from allweather import accounts as AC
 from allweather.portfolio import Portfolio
 
-AIDS = ("sim-c01062", "main")
+# 账户 id 不写死：取仓库里当前存在的全部账户（main 可被删，以后还会新增）
+AIDS = tuple(a["id"] for a in AC.list_accounts())
 
 
 def _portfolio(aid: str) -> Portfolio:

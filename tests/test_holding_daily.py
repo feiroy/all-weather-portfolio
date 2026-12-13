@@ -19,7 +19,11 @@ import pytest
 
 from allweather import accounts as AC
 
-AID = "sim-c01062"
+# 不写死账户 id：取仓库里第一个实际存在的账户（main 可被删，以后还会新增）；没有账户时为空串，下面 AC.load("") 得 None 自然 skip
+AID = next((a["id"] for a in AC.list_accounts()), "")
+
+# 全部真实账户（main 可以被用户删掉，以后还会新增）；为空时下面的 parametrize 直接跳过
+_ALL_AIDS = [a["id"] for a in AC.list_accounts()]
 
 
 class _Req:
@@ -169,7 +173,7 @@ def test_collapse_rate_uses_period_opening_money():
         assert r["pct"] == pytest.approx(r["pnl"] / r["base"] * 100, abs=0.01)
 
 
-@pytest.mark.parametrize("aid", [AID, "main"])
+@pytest.mark.parametrize("aid", _ALL_AIDS)
 def test_historical_rows_use_same_day_close(aid):
     """场内历史行按**当日收盘价**算市值，不是净值 —— 否则拿市价手算永远对不上。"""
     import api.server as S
